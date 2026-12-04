@@ -1,1 +1,2664 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+КАФЕДРА ПРОГРАМНОЇ ІНЖЕНЕРІЇ
 
+
+
+
+
+
+ЗВІТ З ЛАБОРАТОРНОЇ РОБОТИ №4
+Дисципліна: Аналіз та рефакторинг коду програмного забезпечення
+Тема: Створення IoT-клієнта
+
+
+
+
+
+Звіт склала:
+ст. гр. ПЗПІ-24-1
+Нестерович Елеонора Романівна	Перевірив:
+асистент кафедри ПІ, доктор філософії
+Дашенков Д. С.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Харків - 2026
+1. Мета роботи
+Отримати практичні навички розроблення IoT-клієнта, зокрема проєктування його архітектури, бізнес-логіки, функцій налаштування та інтеграції із серверною частиною. Навчитися будувати UML-діаграми прецедентів і діяльності, а також перевіряти функціональність IoT-клієнта тестуванням та інтеграцією із сервером.
+
+2. Завдання
+Для програмної системи «Програмна система для керування ресурсами навчального житлового модуля» (HabiCore) виконати такі завдання:
+    • розробити будову програмного забезпечення IoT-клієнта: модулі обробки даних, мережевої взаємодії та керування пристроєм;
+    • створити UML-діаграму прецедентів для IoT-клієнта;
+    • розробити бізнес-логіку IoT-клієнта (зчитування та обробка даних датчиків, надсилання на сервер, контроль ресурсів) і функції його налаштування (параметри мережі та підключення, відновлення заводських налаштувань, перезавантаження);
+    • створити UML-діаграму діяльності для IoT-клієнта;
+    • створити програмну реалізацію бізнес-логіки та функцій налаштування IoT-клієнта;
+    • перевірити обмін даними із сервером, функції налаштування та стабільність роботи IoT-клієнта;
+    • оформити звіт, завантажити його у форматі PDF на платформу dl.nure.ua, а текстову версію звіту та код - у репозиторій GitHub.
+
+3. Опис виконаної роботи
+Роботу виконано відповідно до документа Vision & Scope [1] з використанням серверної частини, розробленої в лабораторних роботах №2 і №3. Репозиторій проєкту розміщено на платформі GitHub: https://github.com/NureNesterovychEleonora/arkpz-pzpi-24-1-nesterovych-eleonora.
+
+3.1 Архітектура IoT-клієнта
+IoT-клієнт - це мікропрограма пристрою кімнати для мікроконтролера ESP32. Мікропрограма виконується в симуляторі Wokwi [9], який моделює плату ESP32 DevKitC, її мережу Wi-Fi та підключені компоненти, тому фізичні плата й датчики не потрібні. Пристрій вимірює рівень води в ємності, освітленість і температуру, надсилає вимірювання на сервер, контролює ліміти ресурсів, керує світлом кімнати, показує стан кімнати RGB-світлодіодом і приймає команди світла з телефона мешканця через локальний HTTP-інтерфейс. Схему пристрою в симуляторі описано у файлі diagram.json (додаток Б).
+Програмний код поділено на два шари:
+    • бібліотека бізнес-логіки lib/habicore_core (додатки А і В): режими світла, локальний контроль ресурсів, інтерфейс датчиків, медіанний фільтр і перетворення значень АЦП, вибір індикації, перевірка параметрів і розбір команд; бібліотека написана на стандартному C++ і не залежить від Arduino, тому перевіряється модульними тестами на комп’ютері;
+    • шар пристрою src (додатки Б і В): головний цикл, драйвер датчиків, підключення до Wi-Fi, HTTPS-клієнт, локальний HTTP-інтерфейс для телефона, обчислення токена світлової сесії, збереження налаштувань в енергонезалежній пам’яті, консоль послідовного порту та керування світлодіодами.
+Головний цикл (файл src/main.cpp, додаток Б) не блокується очікуванням подій: на кожному проході він обробляє команди консолі, стежить за з’єднанням Wi-Fi, обробляє запити телефона до локального HTTP-інтерфейсу, за таймером виконує вимірювання та обмін із сервером і оновлює світлодіоди. Усі дії виконуються в одній задачі, тому стан пристрою не змінюється одночасно з різних місць програми.
+Компоненти схеми підключено до таких виводів ESP32: RGB-світлодіод індикації стану - GPIO 25 (червоний), GPIO 26 (зелений), GPIO 27 (синій); світлодіод освітлення кімнати - GPIO 32, його яскравість задається широтно-імпульсною модуляцією (ШІМ); терморезистор NTC - GPIO 34; модуль фоторезистора - GPIO 35; повзунковий потенціометр, що моделює датчик рівня води, - GPIO 36. Датчики підключено до входів АЦП1, які працюють одночасно з Wi-Fi.
+
+3.2 Вибір технологій і протоколів
+Мікропрограму розроблено мовою C++ на основі Arduino framework для ESP32 [2] у середовищі PlatformIO [4]. Для обміну із сервером обрано протокол HTTPS: серверна частина вже надає REST-ендпоінт POST /api/measurements, а у відповідь на кожне вимірювання пристрій отримує ліміти, стан і дозволені режими світла, тобто взаємодія має характер «запит - відповідь». Протокол MQTT потребував би окремого брокера повідомлень. З’єднання захищено TLS (бібліотеки WiFiClientSecure та HTTPClient), сервер перевіряється за його сертифікатом, збереженим у пам’яті пристрою.
+Для розбору JSON-відповідей сервера використано бібліотеку ArduinoJson 7 [3], для збереження налаштувань - бібліотеку Preferences, яка працює з енергонезалежною пам’яттю NVS [2]. Токен світлової сесії обчислюється функцією HMAC-SHA256 бібліотеки mbedTLS [5], що входить до складу платформи ESP32. Для зв’язку з телефоном обрано локальний HTTP-інтерфейс у мережі Wi-Fi кімнати (бібліотека WebServer [2]): телефон звертається безпосередньо до пристрою, без участі сервера, а кожен запит підтверджується токеном світлової сесії, дійсним лише під час бронювання. Модульні тести виконуються засобом Unity у середовищі PlatformIO native на комп’ютері [4].
+Для виконання мікропрограми обрано симулятор Wokwi з розширенням для VS Code [9]: він запускає зібраний PlatformIO файл firmware.bin без змін, моделює аналогові датчики, світлодіоди, енергонезалежну пам’ять і відкриту мережу Wi-Fi Wokwi-GUEST. Мережевий шлюз розширення передає з’єднання симульованого пристрою на комп’ютер, де працює сервер, за іменем host.wokwi.internal, а також перенаправляє порт 8180 комп’ютера на порт 80 пристрою (файл wokwi.toml), тому локальний HTTP-інтерфейс пристрою доступний з комп’ютера як http://localhost:8180.
+
+3.3 Датчики та фільтрація вимірювань
+Логіка пристрою працює з інтерфейсом SensorSource, який повертає три величини: рівень води (%), освітленість (лк) і температуру (°C). Реалізація AnalogSensors (додаток Б) зчитує 12-бітні значення АЦП (0-4095) з виводів датчиків, а функції перетворення бібліотеки habicore_core (додаток А) обчислюють фізичні величини:
+    • температура - за рівнянням терморезистора з бета-коефіцієнтом 3950: опір NTC визначається з дільника напруги, далі обчислюється температура в кельвінах і переводиться в градуси Цельсія;
+    • освітленість - за опором фоторезистора в дільнику з резистором 10 кОм і степеневою залежністю опору від освітленості (опір 50 кОм при 10 лк, показник 0,7);
+    • рівень води - пропорційно положенню повзунка потенціометра, від 0 до 100 %.
+Крайні значення АЦП обмежуються, щоб уникнути ділення на нуль. Значення датчиків змінюються в симуляторі мишею: температура і освітленість - повзунками терморезистора та фоторезистора, рівень води - положенням потенціометра. Так відтворюються витрата води, вихід температури за допустимий діапазон та інші сценарії. Драйвер фізичних датчиків можна додати як ще одну реалізацію інтерфейсу SensorSource без змін у логіці контролю.
+Кожне вимірювання складається з п’яти зчитувань, для кожної величини обчислюється медіана (функція readFiltered). Медіанний фільтр прибирає поодинокі викиди, на відміну від середнього арифметичного, яке викид спотворює.
+
+3.4 Обмін даними із серверною частиною
+Вимірювання виконується з інтервалом, заданим у налаштуваннях (за замовчуванням 10 с, допустимо від 5 до 300 с), а також одразу після підключення до Wi-Fi і після зміни режиму світла з телефона. Пристрій надсилає запит POST /api/measurements на адресу https://host.wokwi.internal:3000 (комп’ютер, на якому працюють сервер і симулятор) із заголовком X-Device-Key, що містить ключ пристрою кімнати (додаток Б). Час вимірювання пристрій не передає - сервер записує час отримання запиту. Після підключення до Wi-Fi пристрій синхронізує годинник за протоколом NTP, щоб бібліотека TLS могла перевірити строк дії сертифіката сервера. Формат запиту і відповіді наведено в таблиці 1.
+
+Таблиця 1 - Формат обміну пристрою із сервером (POST /api/measurements)
+Поле	Напрям	Опис
+waterLevel, illuminance, temperature	запит	рівень води (%), освітленість (лк), температура (°C) після медіанного фільтра
+lightMode	запит	поточний режим світла: off, low, medium, high
+limits	відповідь	ліміти води та світла на бронювання, допустимий діапазон температури
+activeBookingId	відповідь	номер активного бронювання кімнати або null
+usage	відповідь	використана частина лімітів води та світла поточного бронювання
+state	відповідь	стан кімнати: normal, warning, violation
+allowedLightModes	відповідь	дозволені режими світла
+violations	відповідь	нові перевищення, виявлені під час обробки вимірювання
+
+Відповідь з кодом 201 розбирається функцією parseReport і передається контролеру ресурсів. Якщо Wi-Fi недоступний, TLS-з’єднання не встановлено (наприклад, сертифікат не відповідає серверу) або сервер повернув помилку, пристрій виводить причину в консоль і продовжує працювати з останніми отриманими лімітами; обмін відновлюється з наступним вимірюванням. Для помилок TLS додатково виводиться текст помилки бібліотеки mbedTLS, що спрощує діагностику.
+Для обміну через HTTPS серверну частину доповнено (додаток Г). Модуль src/https-server.js створює HTTPS-сервер Node.js [6], якщо в каталозі data/certs є ключ і сертифікат, інакше сервер працює за HTTP. Сценарій npm run cert (src/make-cert.js) за допомогою програми openssl [7] створює самопідписаний сертифікат з ключем на еліптичній кривій P-256, з яким TLS-рукостискання на ESP32 виконується значно швидше, ніж з ключем RSA. Сертифікат містить імена host.wokwi.internal і localhost, а також IPv4-адреси комп’ютера; кожну адресу записано двічі - як IP-адресу і як DNS-ім’я, оскільки старші версії mbedTLS порівнюють адресу сервера лише з DNS-іменами. Сценарій також записує сертифікат у файл мікропрограми src/server_cert.h, тому після збирання пристрій перевіряє сервер без додаткових налаштувань; змінити сертифікат без перезбирання можна командою консолі cert. Адресу сервера в специфікації OpenAPI замінено на відносну, щоб Swagger UI працював і за HTTP, і за HTTPS.
+
+3.5 Локальний контроль ресурсів і режимів світла
+Контроль ресурсів виконує клас ResourceController (додаток А). Після кожної відповіді сервера контролер зберігає ліміти, номер активного бронювання та витрату, обчислену сервером. Між відповідями сервера, а також за відсутності зв’язку, контролер оцінює витрату локально за тими самими правилами, що й сервер:
+    • витрата світла - добуток потужності поточного режиму (off - 0, low - 1, medium - 2, high - 3 одиниці на годину) на час його роботи; проміжок між вимірюваннями враховується не більше ніж 300 с, як і на сервері;
+    • витрата води - зменшення рівня води між вимірюваннями; поповнення ємності не враховується.
+Функція evaluateLimits порівнює витрату з лімітами: без активного бронювання дозволено лише режим off; якщо використано не менше 80 % ліміту світла, дозволено off і low; якщо ліміт світла вичерпано - лише off. Стан violation встановлюється, коли температура поза допустимим діапазоном або витрату перевищено, стан warning - коли використано не менше 80 % ліміту води чи світла. Дозволені режими - це перетин переліку від сервера і результату локальної перевірки. Якщо поточний режим став забороненим, контролер вмикає найяскравіший дозволений режим: наприклад, high змінюється на low у разі попередження і на off після вичерпання ліміту або завершення бронювання. Нова відповідь сервера замінює локальну оцінку, тому розбіжність між пристроєм і сервером не накопичується.
+
+3.6 Керування світлом з телефона
+Після підключення до Wi-Fi пристрій запускає локальний HTTP-інтерфейс на порту 80 (модуль local_api, додаток Б). Через нього застосунок мешканця читає стан кімнати і змінює режим світла. Ендпоінти інтерфейсу наведено в таблиці 2.
+
+Таблиця 2 - Ендпоінти локального HTTP-інтерфейсу пристрою
+Запит	Тіло запиту	Відповідь
+GET /status	-	стан кімнати (state), режим світла (mode), дозволені режими (allowedModes), номер активного бронювання (bookingId)
+POST /light	{"token": "ebec802b31dfcad8", "mode": "low"}	результат команди (result) і ті самі поля стану; код 200 - команду прийнято, 400 - неправильний формат, 403 - неправильний токен, 409 - немає активного бронювання або режим заборонено
+
+Команда приймається, якщо виконано всі умови (функція checkLightRequest, додаток А): режим відомий, у кімнаті є активне бронювання, токен збігається з очікуваним і режим дозволено. Очікуваний токен пристрій обчислює сам як перші 16 шістнадцяткових символів HMAC-SHA256 від ключа пристрою та рядка «light-session:<номер бронювання>» - так само, як сервер під час поселення мешканця, тому звертатися до сервера для перевірки не потрібно. Токен дійсний лише для активного бронювання: після виселення сервер повертає activeBookingId = null, і пристрій відхиляє команди зі старим токеном. Після прийнятої команди вимірювання надсилається одразу, щоб сервер точніше врахував витрату світла в новому режимі. Перший запит з правильним токеном означає, що телефон мешканця на зв’язку з пристроєм; це враховує світлодіодна індикація.
+
+3.7 Світлодіодна індикація
+Колір RGB-світлодіода визначає функція chooseIndication (додаток А): червоний - стан violation (перевищено ліміт або температура поза діапазоном); синій, що блимає з періодом 1 с, - активне бронювання, а телефон мешканця ще не надіслав команду з правильним токеном; зелений - нормальна робота. Перевищення має найвищий пріоритет. Яскравість світлодіода освітлення кімнати відповідає режиму світла: off - 0, low - 40, medium - 120, high - 255 (значення ШІМ від 0 до 255). Зміни режиму світла, індикації та запити телефона виводяться в консоль.
+
+3.8 Функції налаштування IoT-клієнта
+Пристрій налаштовується через консоль послідовного порту зі швидкістю 115200 бод (додаток В). Команди консолі наведено в таблиці 3.
+
+
+Таблиця 3 - Команди консолі IoT-клієнта
+Команда	Призначення
+help	перелік команд консолі
+set ssid <назва>, set pass <пароль>	мережа Wi-Fi і пароль; після зміни пристрій одразу перепідключається
+set server <адреса>	адреса сервера, лише https://, наприклад https://host.wokwi.internal:3000
+set key <ключ>	ключ пристрою кімнати (заголовок X-Device-Key)
+set interval <секунди>	інтервал вимірювань від 5 до 300 с
+cert	введення сертифіката сервера у форматі PEM (вміст server.crt)
+show	налаштування (пароль і ключ приховано), стан Wi-Fi, адреса локального HTTP-інтерфейсу
+status	бронювання, ліміти, витрата, стан, режим світла, індикація, остання відповідь сервера
+send	надіслати вимірювання без очікування інтервалу
+reboot	перезавантаження пристрою
+factory-reset	відновлення заводських налаштувань і перезавантаження
+
+Кожне значення перевіряється функцією applySetting перед збереженням: довжина назви мережі та пароля, префікс https:// в адресі сервера, відсутність пробілів у ключі, діапазон інтервалу. Некоректне значення не зберігається, у консоль виводиться пояснення. Прийняті налаштування одразу записуються в енергонезалежну пам’ять (простір імен habicore бібліотеки Preferences) і завантажуються під час запуску пристрою. Якщо параметр ще не збережено, використовується заводське значення: мережа Wokwi-GUEST без пароля, адреса сервера https://host.wokwi.internal:3000, ключ пристрою кімнати 1, інтервал 10 с і сертифікат з файлу server_cert.h. Тому в симуляторі пристрій починає обмін із сервером одразу після запуску. Команда factory-reset очищує простір імен habicore, і після перезавантаження знову діють заводські значення. Якщо якогось параметра для обміну із сервером не вистачає, пристрій продовжує вимірювання і локальний контроль, а в консоль виводить, чого саме не вистачає.
+
+3.9 UML-діаграма прецедентів
+Прецеденти IoT-клієнта показано на UML-діаграмі прецедентів (рисунок Е.1, додаток Е) [8]. Мешканець з телефона керує світлом і переглядає стан кімнати через локальний HTTP-інтерфейс; керування світлом включає перевірку токена світлової сесії та режиму, а також локальний контроль лімітів. Таймер вимірювань ініціює вимірювання й надсилання даних на сервер, яке включає зчитування датчиків з фільтрацією та локальний контроль лімітів, а той, у свою чергу, - світлодіодну індикацію. Адміністратор через консоль налаштовує підключення, зберігає сертифікат сервера, переглядає налаштування і стан, відновлює заводські налаштування та перезавантажує пристрій.
+
+3.10 UML-діаграма діяльності
+Послідовність дій IoT-клієнта показано на UML-діаграмі діяльності (рисунок Ж.1, додаток Ж). Після запуску пристрій завантажує налаштування і підключається до Wi-Fi, запускаючи локальний HTTP-інтерфейс, після чого виконує головний цикл: обробка команд консолі (команди reboot і factory-reset завершують цикл перезапуском), перевірка й виконання команди світла з телефона, вимірювання з локальною перевіркою лімітів і надсиланням на сервер, застосування відповіді сервера або продовження роботи за останніми лімітами, оновлення світла та індикації.
+
+3.11 Тестування
+Бізнес-логіку IoT-клієнта перевірено модульними тестами (додаток Д), які запускаються на комп’ютері командою pio test -e native. Склад тестів наведено в таблиці 4.
+
+Таблиця 4 - Модульні тести IoT-клієнта
+Група тестів	Що перевіряється	Тестів
+режими світла	назви, потужність і яскравість режимів, найяскравіший дозволений режим, перелік режимів	2
+перевірка лімітів	лише off без бронювання, температура поза діапазоном, попередження на 80 %, вичерпаний і перевищений ліміт	4
+контролер ресурсів	світло вимкнене до відповіді сервера, дозволений режим, зниження режиму за відповіддю сервера, локальний облік світла і води без зв’язку, обмеження проміжку, заміна локальної оцінки відповіддю сервера, вимкнення світла після завершення бронювання	8
+індикація	пріоритет станів, кольори і блимання	2
+датчики	медіана, усунення викиду фільтром, перетворення значень АЦП терморезистора, фоторезистора і потенціометра	4
+налаштування	заводські значення для симулятора, прийняття і відхилення значень, готовність до обміну із сервером, приховування ключа	3
+команди	розбір команд консолі	1
+команда світла з телефона	прийняття команди, відхилення неправильного формату, без бронювання, з неправильним токеном і забороненим режимом	2
+Разом		26
+
+Набір тестів серверної частини доповнено вісьмома тестами: сім тестів у файлі https-server.test.js перевіряють імена в сертифікаті, формування файлу server_cert.h, вибір протоколу та HTTPS-з’єднання клієнта, якому передано сертифікат сервера (а клієнт без сертифіката з’єднання відхиляє), а в файл booking-rules.test.js додано контрольне значення токена світлової сесії. Таке саме значення (ebec802b31dfcad8 для ключа demo-device-key-room-1 і бронювання 5) повертає функція lightSessionToken мікропрограми, тобто сервер і пристрій обчислюють токен однаково. Загальна кількість тестів серверної частини - 222. Результати виконання тестів серверної частини та модульних тестів IoT-клієнта наведено на рисунках 1,2.
+
+Рисунок 1 - Результат виконання тестів серверної частини (npm test)
+
+Рисунок 2 - Результат виконання модульних тестів IoT-клієнта (pio test -e native)
+
+Обмін даними із сервером, функції налаштування та стабільність роботи перевірено в симуляторі Wokwi за таким сценарієм:
+    • запуск симуляції із заводськими налаштуваннями: підключення до мережі Wokwi-GUEST, перевірка сертифіката сервера і надсилання вимірювань через HTTPS, поява вимірювань в архіві сервера (GET /api/measurements); відхилення запиту з неправильним ключем пристрою (код 401);
+    • поселення мешканця (POST /api/bookings/{id}/check-in), отримання номера активного бронювання пристроєм і перехід індикації до очікування телефона (синій колір, що блимає);
+    • запити до локального HTTP-інтерфейсу пристрою (http://localhost:8180): читання стану (GET /status) і команди світла з токеном світлової сесії (POST /light) - прийняття дозволеного режиму (світлодіод освітлення змінює яскравість, індикація стає зеленою), відхилення неправильного токена і забороненого режиму;
+    • зменшення лімітів кімнати адміністратором і зниження режиму світла пристроєм; зменшення рівня води потенціометром і підвищення температури терморезистора в симуляторі з червоною індикацією та подіями перевищення на сервері;
+    • зупинка сервера: пристрій продовжує вимірювання та локальний контроль, після запуску сервера обмін відновлюється автоматично;
+    • виселення мешканця: світло вимикається, команди зі старим токеном відхиляються;
+    • зміна налаштувань у консолі, перезавантаження і відновлення заводських налаштувань.
+Схему пристрою в симуляторі та вивід його консолі під час обміну із сервером наведено на рисунку 3.
+
+Рисунок 3 - IoT-клієнт у симуляторі Wokwi під час обміну даними із сервером
+
+4. Висновки
+У ході роботи розроблено IoT-клієнт системи HabiCore для мікроконтролера ESP32, який виконується в симуляторі Wokwi. Мікропрограма зчитує датчики рівня води, освітленості й температури з медіанною фільтрацією, надсилає вимірювання на сервер через HTTPS з перевіркою сертифіката сервера, отримує ліміти, стан і дозволені режими світла, а між відповідями сервера і без зв’язку з ним самостійно оцінює витрату та обмежує режим світла. Реалізовано керування світлом з телефона через локальний HTTP-інтерфейс пристрою з перевіркою токена світлової сесії, який пристрій обчислює так само, як сервер, і RGB-індикацію стану кімнати. Функції налаштування (параметри Wi-Fi, адреса сервера, ключ пристрою, інтервал вимірювань, сертифікат) виконуються через консоль послідовного порту з перевіркою значень і збереженням в енергонезалежній пам’яті; реалізовано відновлення заводських налаштувань і перезавантаження. Серверну частину доповнено підтримкою HTTPS і сценарієм створення сертифіката, який також вбудовує сертифікат у мікропрограму. Бізнес-логіку винесено в бібліотеку без залежності від Arduino й перевірено модульними тестами, взаємодію з сервером - у симуляторі. Побудовано UML-діаграми прецедентів і діяльності IoT-клієнта.
+
+5. Перелік джерел посилання
+1. Nesterovych E. Vision and Scope Document for HabiCore: Software System for Resource Management of a Training Habitat Module. Version 1.0. Kharkiv: KhNURE, 2026. 30.10.2026.
+2. Espressif Systems. Arduino-ESP32 Documentation: Wi-Fi API, WebServer, Preferences. URL: https://docs.espressif.com/projects/arduino-esp32/en/latest/ (дата звернення: 28.11.2026).
+3. ArduinoJson 7. Documentation. URL: https://arduinojson.org/v7/doc/ (дата звернення: 28.11.2026).
+4. PlatformIO. Unit Testing. URL: https://docs.platformio.org/en/latest/advanced/unit-testing/index.html (дата звернення: 28.11.2026).
+5. Mbed TLS. Documentation. URL: https://mbed-tls.readthedocs.io/ (дата звернення: 28.11.2026).
+6. Node.js. HTTPS. URL: https://nodejs.org/api/https.html (дата звернення: 28.11.2026).
+7. OpenSSL. openssl-req. URL: https://docs.openssl.org/3.0/man1/openssl-req/ (дата звернення: 28.11.2026).
+8. Object Management Group. Unified Modeling Language Specification. Version 2.5.1. URL: https://www.omg.org/spec/UML/2.5.1 (дата звернення: 28.11.2026).
+9. Wokwi. ESP32 Simulation; ESP32 WiFi Networking; Wokwi for VS Code. URL: https://docs.wokwi.com/guides/esp32 (дата звернення: 28.11.2026).
+ДОДАТОК А
+Бізнес-логіка IoT-клієнта
+
+Файл lib/habicore_core/src/light_mode.h
+#pragma once
+
+// Режими світла кімнати. Назви та потужності збігаються з параметрами сервера
+// (поле lightMode вимірювання і системний параметр lightModePower).
+
+#include <cstdint>
+#include <string>
+
+namespace habicore {
+
+enum class LightMode : uint8_t { Off = 0, Low = 1, Medium = 2, High = 3 };
+
+const int kLightModeCount = 4;
+
+// Набір режимів як бітова маска: біт з номером режиму встановлено, якщо режим дозволено
+typedef uint8_t ModeMask;
+
+inline ModeMask maskOf(LightMode mode) {
+  return static_cast<ModeMask>(1u << static_cast<uint8_t>(mode));
+}
+
+const ModeMask kOnlyOff = 0x01;
+const ModeMask kAllModes = 0x0F;
+
+const char* lightModeName(LightMode mode);
+bool parseLightMode(const std::string& text, LightMode& mode);
+
+// Потужність режиму в умовних одиницях на годину (off 0, low 1, medium 2, high 3)
+int lightModePower(LightMode mode);
+
+// Яскравість світлодіода освітлення кімнати (ШІМ, 0-255)
+uint8_t lightModeBrightness(LightMode mode);
+
+// Найяскравіший дозволений режим (якщо нічого не дозволено - off)
+LightMode highestAllowed(ModeMask allowed);
+
+// Перелік режимів через кому, наприклад "off,low"
+std::string maskToString(ModeMask mask);
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/light_mode.cpp
+#include "light_mode.h"
+
+namespace habicore {
+
+namespace {
+
+const char* const kNames[kLightModeCount] = {"off", "low", "medium", "high"};
+const uint8_t kBrightness[kLightModeCount] = {0, 40, 120, 255};
+
+}  // namespace
+
+const char* lightModeName(LightMode mode) {
+  return kNames[static_cast<uint8_t>(mode)];
+}
+
+bool parseLightMode(const std::string& text, LightMode& mode) {
+  for (int i = 0; i < kLightModeCount; i++) {
+    if (text == kNames[i]) {
+      mode = static_cast<LightMode>(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+int lightModePower(LightMode mode) {
+  return static_cast<int>(mode);
+}
+
+uint8_t lightModeBrightness(LightMode mode) {
+  return kBrightness[static_cast<uint8_t>(mode)];
+}
+
+LightMode highestAllowed(ModeMask allowed) {
+  for (int i = kLightModeCount - 1; i > 0; i--) {
+    LightMode mode = static_cast<LightMode>(i);
+    if (allowed & maskOf(mode)) {
+      return mode;
+    }
+  }
+  return LightMode::Off;
+}
+
+std::string maskToString(ModeMask mask) {
+  std::string result;
+  for (int i = 0; i < kLightModeCount; i++) {
+    if (mask & maskOf(static_cast<LightMode>(i))) {
+      if (!result.empty()) {
+        result += ",";
+      }
+      result += kNames[i];
+    }
+  }
+  return result;
+}
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/resource_control.h
+#pragma once
+
+// Локальний контроль ресурсів кімнати.
+// Пристрій отримує від сервера ліміти, витрату активного бронювання, стан і дозволені
+// режими світла. Між відповідями сервера (і без зв'язку з ним) витрата оцінюється
+// локально, а ліміти перевіряються за тими самими правилами, що й на сервері.
+
+#include <string>
+#include "light_mode.h"
+
+namespace habicore {
+
+enum class RoomState : uint8_t { Normal = 0, Warning = 1, Violation = 2 };
+
+const char* roomStateName(RoomState state);
+bool parseRoomState(const std::string& text, RoomState& state);
+
+// Поріг попередження (параметр сервера limitWarningRatio)
+const float kWarningRatio = 0.8f;
+
+// Найбільший проміжок між вимірюваннями, що враховується (параметр maxMeasurementGapSeconds)
+const unsigned long kMaxGapMs = 300UL * 1000UL;
+
+struct Limits {
+  float waterLimit;
+  float lightLimit;
+  float tempMin;
+  float tempMax;
+};
+
+// Дані з відповіді сервера на надіслане вимірювання
+struct ServerReport {
+  Limits limits;
+  long activeBookingId;   // 0 - активного бронювання немає
+  float waterUsed;        // витрата бронювання
+  float lightUsed;
+  RoomState state;
+  ModeMask allowedModes;
+};
+
+ServerReport emptyReport();
+
+// Результат локальної перевірки лімітів
+struct Evaluation {
+  RoomState state;
+  ModeMask allowedModes;
+};
+
+// Перевірка лімітів. hasBooking = false: світло вмикати не можна, контролюється лише температура.
+Evaluation evaluateLimits(const Limits& limits, bool hasBooking,
+                          float waterUsed, float lightUsed, float temperature);
+
+class ResourceController {
+ public:
+  ResourceController();
+
+  // Відповідь сервера замінює локальну оцінку витрати
+  void applyServerReport(const ServerReport& report, unsigned long nowMs);
+
+  // Нове вимірювання: облік витрати і перевірка лімітів без звернення до сервера
+  void onMeasurement(float waterLevel, float temperature, unsigned long nowMs);
+
+  // Зміна режиму світла. Повертає false, якщо режим зараз заборонено.
+  bool setMode(LightMode mode, unsigned long nowMs);
+
+  LightMode mode() const { return mode_; }
+  RoomState state() const { return state_; }
+  ModeMask allowedModes() const { return allowed_; }
+  long activeBookingId() const { return bookingId_; }
+  bool hasBooking() const { return bookingId_ != 0; }
+  bool hasLimits() const { return hasLimits_; }
+  const Limits& limits() const { return limits_; }
+  float waterUsed() const { return serverWater_ + localWater_; }
+  float lightUsed() const { return serverLight_ + localLight_; }
+
+ private:
+  void accountLight(unsigned long nowMs);
+  void enforceMode();
+
+  Limits limits_;
+  bool hasLimits_;
+  long bookingId_;
+  float serverWater_;
+  float serverLight_;
+  float localWater_;
+  float localLight_;
+  bool hasLastLevel_;
+  float lastLevel_;
+  float lastTemperature_;
+  unsigned long lastLightMs_;
+  RoomState state_;
+  ModeMask serverAllowed_;
+  ModeMask allowed_;
+  LightMode mode_;
+};
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/resource_control.cpp
+#include "resource_control.h"
+
+namespace habicore {
+
+namespace {
+
+const char* const kStateNames[] = {"normal", "warning", "violation"};
+const float kMsInHour = 3600.0f * 1000.0f;
+
+// Частка використаного ліміту (1 = використано весь ліміт), як на сервері
+float usageRatio(float used, float limit) {
+  if (limit <= 0) {
+    return used > 0 ? 1000.0f : 0.0f;
+  }
+  return used / limit;
+}
+
+}  // namespace
+
+const char* roomStateName(RoomState state) {
+  return kStateNames[static_cast<uint8_t>(state)];
+}
+
+bool parseRoomState(const std::string& text, RoomState& state) {
+  for (uint8_t i = 0; i < 3; i++) {
+    if (text == kStateNames[i]) {
+      state = static_cast<RoomState>(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+ServerReport emptyReport() {
+  ServerReport report;
+  report.limits.waterLimit = 0;
+  report.limits.lightLimit = 0;
+  report.limits.tempMin = 0;
+  report.limits.tempMax = 0;
+  report.activeBookingId = 0;
+  report.waterUsed = 0;
+  report.lightUsed = 0;
+  report.state = RoomState::Normal;
+  report.allowedModes = kOnlyOff;
+  return report;
+}
+
+Evaluation evaluateLimits(const Limits& limits, bool hasBooking,
+                          float waterUsed, float lightUsed, float temperature) {
+  Evaluation result;
+  bool isTempOut = temperature < limits.tempMin || temperature > limits.tempMax;
+
+  // Без активного бронювання світло вимкнене, перевіряється лише температура
+  if (!hasBooking) {
+    result.state = isTempOut ? RoomState::Violation : RoomState::Normal;
+    result.allowedModes = kOnlyOff;
+    return result;
+  }
+
+  float waterRatio = usageRatio(waterUsed, limits.waterLimit);
+  float lightRatio = usageRatio(lightUsed, limits.lightLimit);
+
+  // Дозволені режими світла залежать від залишку ліміту світла
+  if (lightRatio >= 1.0f) {
+    result.allowedModes = kOnlyOff;
+  } else if (lightRatio >= kWarningRatio) {
+    result.allowedModes = maskOf(LightMode::Off) | maskOf(LightMode::Low);
+  } else {
+    result.allowedModes = kAllModes;
+  }
+
+  if (isTempOut || waterRatio > 1.0f || lightRatio > 1.0f) {
+    result.state = RoomState::Violation;
+  } else if (waterRatio >= kWarningRatio || lightRatio >= kWarningRatio) {
+    result.state = RoomState::Warning;
+  } else {
+    result.state = RoomState::Normal;
+  }
+  return result;
+}
+
+ResourceController::ResourceController()
+    : limits_(emptyReport().limits),
+      hasLimits_(false),
+      bookingId_(0),
+      serverWater_(0),
+      serverLight_(0),
+      localWater_(0),
+      localLight_(0),
+      hasLastLevel_(false),
+      lastLevel_(0),
+      lastTemperature_(0),
+      lastLightMs_(0),
+      state_(RoomState::Normal),
+      serverAllowed_(kOnlyOff),
+      allowed_(kOnlyOff),
+      mode_(LightMode::Off) {}
+
+void ResourceController::applyServerReport(const ServerReport& report, unsigned long nowMs) {
+  limits_ = report.limits;
+  hasLimits_ = true;
+  bookingId_ = report.activeBookingId;
+
+  // Сервер уже врахував усі надіслані вимірювання, локальна оцінка починається заново
+  serverWater_ = report.waterUsed;
+  serverLight_ = report.lightUsed;
+  localWater_ = 0;
+  localLight_ = 0;
+  lastLightMs_ = nowMs;
+
+  state_ = report.state;
+  serverAllowed_ = report.allowedModes;
+
+  Evaluation local = evaluateLimits(limits_, hasBooking(), waterUsed(), lightUsed(), lastTemperature_);
+  allowed_ = serverAllowed_ & local.allowedModes;
+  enforceMode();
+}
+
+void ResourceController::onMeasurement(float waterLevel, float temperature, unsigned long nowMs) {
+  accountLight(nowMs);
+
+  // Витрата води - зменшення рівня в ємності, поповнення не враховується
+  if (hasBooking() && hasLastLevel_ && waterLevel < lastLevel_) {
+    localWater_ += lastLevel_ - waterLevel;
+  }
+  lastLevel_ = waterLevel;
+  hasLastLevel_ = true;
+  lastTemperature_ = temperature;
+
+  // Поки сервер не надіслав ліміти, світло вмикати не можна
+  if (!hasLimits_) {
+    state_ = RoomState::Normal;
+    allowed_ = kOnlyOff;
+    enforceMode();
+    return;
+  }
+
+  Evaluation local = evaluateLimits(limits_, hasBooking(), waterUsed(), lightUsed(), temperature);
+  state_ = local.state;
+  allowed_ = serverAllowed_ & local.allowedModes;
+  enforceMode();
+}
+
+bool ResourceController::setMode(LightMode mode, unsigned long nowMs) {
+  if (!(allowed_ & maskOf(mode))) {
+    return false;
+  }
+  // Час роботи попереднього режиму враховується до зміни
+  accountLight(nowMs);
+  mode_ = mode;
+  return true;
+}
+
+// Витрата світла - потужність режиму, помножена на час його роботи
+void ResourceController::accountLight(unsigned long nowMs) {
+  unsigned long elapsed = nowMs - lastLightMs_;
+  if (elapsed > kMaxGapMs) {
+    elapsed = kMaxGapMs;
+  }
+  if (hasBooking()) {
+    localLight_ += lightModePower(mode_) * (elapsed / kMsInHour);
+  }
+  lastLightMs_ = nowMs;
+}
+
+// Якщо поточний режим став забороненим, вмикається найяскравіший дозволений
+void ResourceController::enforceMode() {
+  if (!(allowed_ & maskOf(mode_))) {
+    mode_ = highestAllowed(allowed_);
+  }
+}
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/sensors.h
+#pragma once
+
+// Рівень абстракції датчиків. Логіка пристрою працює з інтерфейсом SensorSource,
+// тому джерело значень (симульовані в Wokwi чи фізичні датчики) можна замінити
+// без змін у логіці контролю.
+
+namespace habicore {
+
+struct Readings {
+  float waterLevel;   // рівень води в ємності, %
+  float illuminance;  // освітленість, лк
+  float temperature;  // температура, °C
+};
+
+class SensorSource {
+ public:
+  virtual ~SensorSource() {}
+  virtual Readings read() = 0;
+};
+
+// Медіана масиву (масив змінюється - сортується)
+float median(float* values, int count);
+
+// Кілька зчитувань і медіана кожної величини - фільтр випадкових викидів
+const int kMaxSamples = 9;
+Readings readFiltered(SensorSource& source, int samples);
+
+// ---------- Перетворення значень АЦП (0-4095) у фізичні величини ----------
+
+const int kAdcMax = 4095;
+
+// Терморезистор NTC (бета-коефіцієнт 3950) у дільнику напруги
+float adcToTemperature(int raw);
+
+// Фоторезистор (gamma 0.7, опір 50 кОм при 10 лк) у дільнику напруги з резистором 10 кОм
+float adcToIlluminance(int raw);
+
+// Повзунковий потенціометр - датчик рівня води, 0-100 %
+float adcToWaterLevel(int raw);
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/sensors.cpp
+#include "sensors.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace habicore {
+
+namespace {
+
+const float kNtcBeta = 3950.0f;
+const float kKelvinAt25 = 298.15f;
+const float kKelvinOffset = 273.15f;
+
+const float kLdrGamma = 0.7f;
+const float kLdrRl10 = 50.0f;           // опір фоторезистора при 10 лк, кОм
+const float kDividerResistor = 10000.0f;
+const float kMaxIlluminance = 100000.0f;
+
+// Крайні значення АЦП дають ділення на нуль, тому вони обмежуються
+int clampRaw(int raw) {
+  return std::max(1, std::min(kAdcMax - 1, raw));
+}
+
+}  // namespace
+
+float median(float* values, int count) {
+  std::sort(values, values + count);
+  if (count % 2 == 1) {
+    return values[count / 2];
+  }
+  return (values[count / 2 - 1] + values[count / 2]) / 2.0f;
+}
+
+Readings readFiltered(SensorSource& source, int samples) {
+  samples = std::max(1, std::min(samples, kMaxSamples));
+  float water[kMaxSamples];
+  float light[kMaxSamples];
+  float temp[kMaxSamples];
+
+  for (int i = 0; i < samples; i++) {
+    Readings r = source.read();
+    water[i] = r.waterLevel;
+    light[i] = r.illuminance;
+    temp[i] = r.temperature;
+  }
+
+  Readings result;
+  result.waterLevel = median(water, samples);
+  result.illuminance = median(light, samples);
+  result.temperature = median(temp, samples);
+  return result;
+}
+
+float adcToTemperature(int raw) {
+  float value = static_cast<float>(clampRaw(raw));
+  float kelvin = 1.0f / (std::log(1.0f / (kAdcMax / value - 1.0f)) / kNtcBeta + 1.0f / kKelvinAt25);
+  return kelvin - kKelvinOffset;
+}
+
+float adcToIlluminance(int raw) {
+  float share = static_cast<float>(clampRaw(raw)) / kAdcMax;  // частка напруги живлення
+  float resistance = kDividerResistor * share / (1.0f - share);
+  float lux = std::pow(kLdrRl10 * 1e3f * std::pow(10.0f, kLdrGamma) / resistance, 1.0f / kLdrGamma);
+  return std::min(lux, kMaxIlluminance);
+}
+
+float adcToWaterLevel(int raw) {
+  int value = std::max(0, std::min(kAdcMax, raw));
+  return 100.0f * value / kAdcMax;
+}
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/indication.cpp
+#include "indication.h"
+
+namespace habicore {
+
+const char* indicationName(Indication indication) {
+  switch (indication) {
+    case Indication::Violation:
+      return "перевищення (червоний)";
+    case Indication::WaitingPhone:
+      return "очікування телефона (синій, блимає)";
+    default:
+      return "норма (зелений)";
+  }
+}
+
+Indication chooseIndication(RoomState state, bool hasBooking, bool phoneLinked) {
+  if (state == RoomState::Violation) {
+    return Indication::Violation;
+  }
+  if (hasBooking && !phoneLinked) {
+    return Indication::WaitingPhone;
+  }
+  return Indication::Normal;
+}
+
+RgbLevel indicationLevel(Indication indication, unsigned long nowMs) {
+  RgbLevel level = {false, false, false};
+  switch (indication) {
+    case Indication::Violation:
+      level.red = true;
+      break;
+    case Indication::WaitingPhone:
+      level.blue = (nowMs % kBlinkPeriodMs) < kBlinkPeriodMs / 2;
+      break;
+    default:
+      level.green = true;
+      break;
+  }
+  return level;
+}
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/light_request.cpp
+#include "light_request.h"
+
+namespace habicore {
+
+namespace {
+
+const char* const kResultNames[] = {"ok", "bad-request", "no-booking", "bad-token", "not-allowed"};
+const int kHttpStatus[] = {200, 400, 409, 403, 409};
+
+}  // namespace
+
+const char* lightResultName(LightResult result) {
+  return kResultNames[static_cast<uint8_t>(result)];
+}
+
+int lightResultHttpStatus(LightResult result) {
+  return kHttpStatus[static_cast<uint8_t>(result)];
+}
+
+LightResult checkLightRequest(const std::string& token, const std::string& modeText,
+                              long bookingId, const std::string& expectedToken,
+                              ModeMask allowedModes, LightMode& mode) {
+  if (token.empty() || !parseLightMode(modeText, mode)) {
+    return LightResult::BadRequest;
+  }
+  if (bookingId == 0) {
+    return LightResult::NoBooking;
+  }
+  if (token != expectedToken) {
+    return LightResult::BadToken;
+  }
+  if (!(allowedModes & maskOf(mode))) {
+    return LightResult::NotAllowed;
+  }
+  return LightResult::Ok;
+}
+
+}  // namespace habicore
+
+ДОДАТОК Б
+Головний цикл, датчики, обмін із сервером і локальний HTTP-інтерфейс
+
+Файл src/main.cpp
+// HabiCore IoT-клієнт для ESP32 (виконується в симуляторі Wokwi): пристрій кімнати
+// навчального житлового модуля. Зчитує датчики рівня води, освітленості й температури,
+// надсилає вимірювання на сервер через HTTPS, локально контролює ліміти й режими світла,
+// приймає команди світла з телефона через локальний HTTP-інтерфейс і показує стан RGB-світлодіодом.
+
+#include <Arduino.h>
+#include <WiFi.h>
+
+#include "analog_sensors.h"
+#include "app.h"
+#include "console.h"
+#include "indication.h"
+#include "local_api.h"
+#include "outputs.h"
+#include "server_client.h"
+#include "settings_store.h"
+
+using namespace habicore;
+
+namespace {
+
+const char kFirmwareVersion[] = "1.0";
+const int kFilterSamples = 5;  // кількість зчитувань для медіанного фільтра
+const char kNtpServer[] = "pool.ntp.org";
+
+DeviceContext device;
+AnalogSensors sensors;
+
+unsigned long lastMeasurementMs = 0;
+bool wasWifiConnected = false;
+bool wasPhoneLinked = false;
+LightMode appliedMode = LightMode::Off;
+Indication shownIndication = Indication::Normal;
+
+// ---------- Wi-Fi ----------
+
+void startWifi() {
+  WiFi.disconnect();
+  if (device.settings.ssid.empty()) {
+    Serial.println("Wi-Fi не налаштовано: set ssid <назва>, set pass <пароль>");
+    return;
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  const char* password = device.settings.password.empty() ? nullptr : device.settings.password.c_str();
+  WiFi.begin(device.settings.ssid.c_str(), password);
+  Serial.printf("Підключення до Wi-Fi \"%s\"...\r\n", device.settings.ssid.c_str());
+}
+
+void watchWifi() {
+  if (device.wifiChanged) {
+    device.wifiChanged = false;
+    startWifi();
+  }
+
+  bool isConnected = WiFi.status() == WL_CONNECTED;
+  if (isConnected == wasWifiConnected) {
+    return;
+  }
+  wasWifiConnected = isConnected;
+  if (isConnected) {
+    Serial.printf("Wi-Fi підключено, IP %s\r\n", WiFi.localIP().toString().c_str());
+    // Точний час потрібен для перевірки строку дії сертифіката сервера
+    configTime(0, 0, kNtpServer);
+    if (!localApiStarted()) {
+      localApiBegin(device);
+      Serial.printf("Локальний HTTP-інтерфейс для телефона: http://%s/status (порт %d)\r\n",
+                    WiFi.localIP().toString().c_str(), kLocalApiPort);
+    }
+    device.sendNow = true;
+  } else {
+    Serial.println("Wi-Fi з'єднання втрачено, локальний контроль ресурсів продовжує роботу");
+  }
+}
+
+// ---------- Вимірювання та обмін із сервером ----------
+
+void printReport(const SendOutcome& outcome) {
+  const ResourceController& c = device.controller;
+  Serial.printf("  сервер: стан %s, бронювання %s, дозволено %s\r\n",
+                roomStateName(c.state()),
+                c.hasBooking() ? std::to_string(c.activeBookingId()).c_str() : "немає",
+                maskToString(c.allowedModes()).c_str());
+  if (c.hasBooking()) {
+    Serial.printf("  витрата: вода %.2f з %.1f, світло %.3f з %.1f\r\n",
+                  c.waterUsed(), c.limits().waterLimit, c.lightUsed(), c.limits().lightLimit);
+  }
+  if (!outcome.violations.empty()) {
+    Serial.printf("  нові перевищення: %s\r\n", outcome.violations.c_str());
+  }
+}
+
+void measureAndSend() {
+  // Зчитування датчиків з медіанним фільтром
+  Readings readings = readFiltered(sensors, kFilterSamples);
+  device.lastReadings = readings;
+  device.hasReadings = true;
+
+  // Локальна перевірка лімітів працює і без зв'язку із сервером
+  device.controller.onMeasurement(readings.waterLevel, readings.temperature, millis());
+  Serial.printf("[вимірювання] вода %.1f %%, освітленість %.0f лк, температура %.1f °C, світло %s\r\n",
+                readings.waterLevel, readings.illuminance, readings.temperature,
+                lightModeName(device.controller.mode()));
+
+  std::string missing;
+  if (!isReadyForServer(device.settings, missing)) {
+    Serial.printf("  не надіслано: не задано %s\r\n", missing.c_str());
+    return;
+  }
+
+  SendOutcome outcome = sendMeasurement(device.settings, readings, device.controller.mode());
+  device.lastHttpCode = outcome.httpCode;
+  if (!outcome.ok) {
+    device.lastError = outcome.error;
+    Serial.printf("  сервер недоступний (%s), працює локальний контроль\r\n", outcome.error.c_str());
+    return;
+  }
+
+  device.controller.applyServerReport(outcome.report, millis());
+  device.lastReportMs = millis();
+  device.lastError = "";
+  printReport(outcome);
+}
+
+// ---------- Світлодіоди ----------
+
+void updateOutputs(unsigned long now) {
+  const ResourceController& c = device.controller;
+
+  if (c.mode() != appliedMode) {
+    Serial.printf("[світло] %s -> %s\r\n", lightModeName(appliedMode), lightModeName(c.mode()));
+    appliedMode = c.mode();
+    setRoomLight(appliedMode);
+  }
+
+  bool isPhoneLinked = device.isPhoneLinked();
+  if (isPhoneLinked != wasPhoneLinked) {
+    wasPhoneLinked = isPhoneLinked;
+    Serial.println(isPhoneLinked ? "[телефон] мешканець на зв'язку" : "[телефон] очікування команди мешканця");
+  }
+
+  Indication indication = chooseIndication(c.state(), c.hasBooking(), isPhoneLinked);
+  if (indication != shownIndication) {
+    shownIndication = indication;
+    Serial.printf("[індикація] %s\r\n", indicationName(indication));
+  }
+  showIndication(indicationLevel(indication, now));
+}
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  Serial.printf("\r\nHabiCore IoT-клієнт, версія %s\r\n", kFirmwareVersion);
+
+  outputsBegin();
+  sensors.begin();
+  loadSettings(device.settings);
+
+  startWifi();
+  Serial.println("Перелік команд консолі: help");
+}
+
+void loop() {
+  consolePoll(device);
+  watchWifi();
+  localApiHandle();
+
+  unsigned long now = millis();
+  unsigned long intervalMs = static_cast<unsigned long>(device.settings.intervalSec) * 1000UL;
+  if (device.sendNow || now - lastMeasurementMs >= intervalMs) {
+    device.sendNow = false;
+    lastMeasurementMs = now;
+    measureAndSend();
+  }
+
+  updateOutputs(millis());
+  delay(20);
+}
+
+Файл src/analog_sensors.cpp
+#include "analog_sensors.h"
+
+#include <Arduino.h>
+#include "pins.h"
+
+using namespace habicore;
+
+void AnalogSensors::begin() {
+  analogReadResolution(12);  // значення 0-4095
+  pinMode(kTemperaturePin, INPUT);
+  pinMode(kLightSensorPin, INPUT);
+  pinMode(kWaterLevelPin, INPUT);
+}
+
+Readings AnalogSensors::read() {
+  Readings r;
+  r.temperature = adcToTemperature(analogRead(kTemperaturePin));
+  r.illuminance = adcToIlluminance(analogRead(kLightSensorPin));
+  r.waterLevel = adcToWaterLevel(analogRead(kWaterLevelPin));
+  return r;
+}
+
+Файл src/server_client.cpp
+#include "server_client.h"
+
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+using namespace habicore;
+
+namespace {
+
+const int kConnectTimeoutMs = 10000;   // із запасом: TLS у симуляторі працює повільніше
+const int kResponseTimeoutMs = 15000;
+const int kHttpCreated = 201;
+const size_t kMaxErrorText = 120;
+
+// Розбір відповіді сервера:
+// { limits: {...}, activeBookingId, usage: { water: { used }, light: { used } },
+//   state, allowedLightModes: [...], violations: [{ resource, ... }] }
+bool parseReport(const String& body, ServerReport& report, std::string& violations) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) {
+    return false;
+  }
+
+  JsonObjectConst limits = doc["limits"];
+  if (limits.isNull()) {
+    return false;
+  }
+
+  report = emptyReport();
+  report.limits.waterLimit = limits["waterLimit"] | 0.0f;
+  report.limits.lightLimit = limits["lightLimit"] | 0.0f;
+  report.limits.tempMin = limits["tempMin"] | 0.0f;
+  report.limits.tempMax = limits["tempMax"] | 0.0f;
+
+  // null (немає активного бронювання) перетворюється на 0
+  report.activeBookingId = doc["activeBookingId"] | 0L;
+  report.waterUsed = doc["usage"]["water"]["used"] | 0.0f;
+  report.lightUsed = doc["usage"]["light"]["used"] | 0.0f;
+
+  RoomState state;
+  if (parseRoomState(doc["state"] | "normal", state)) {
+    report.state = state;
+  }
+
+  report.allowedModes = 0;
+  for (JsonVariantConst item : doc["allowedLightModes"].as<JsonArrayConst>()) {
+    LightMode mode;
+    if (parseLightMode(item | "", mode)) {
+      report.allowedModes |= maskOf(mode);
+    }
+  }
+  if (report.allowedModes == 0) {
+    report.allowedModes = kOnlyOff;
+  }
+
+  violations = "";
+  for (JsonVariantConst item : doc["violations"].as<JsonArrayConst>()) {
+    if (!violations.empty()) {
+      violations += ", ";
+    }
+    violations += item["resource"] | "?";
+  }
+  return true;
+}
+
+std::string buildBody(const Readings& r, LightMode lightMode) {
+  char body[160];
+  snprintf(body, sizeof(body),
+           "{\"waterLevel\":%.2f,\"illuminance\":%.1f,\"temperature\":%.2f,\"lightMode\":\"%s\"}",
+           r.waterLevel, r.illuminance, r.temperature, lightModeName(lightMode));
+  return body;
+}
+
+}  // namespace
+
+SendOutcome sendMeasurement(const DeviceSettings& settings, const Readings& readings, LightMode lightMode) {
+  SendOutcome outcome;
+  outcome.ok = false;
+  outcome.httpCode = 0;
+  outcome.report = emptyReport();
+
+  if (WiFi.status() != WL_CONNECTED) {
+    outcome.error = "немає з'єднання Wi-Fi";
+    return outcome;
+  }
+
+  // Сервер перевіряється за його сертифікатом, збереженим у пам'яті пристрою
+  WiFiClientSecure client;
+  client.setCACert(settings.caCert.c_str());
+
+  HTTPClient http;
+  if (!http.begin(client, measurementsUrl(settings).c_str())) {
+    outcome.error = "некоректна адреса сервера";
+    return outcome;
+  }
+  http.setConnectTimeout(kConnectTimeoutMs);
+  http.setTimeout(kResponseTimeoutMs);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Key", settings.deviceKey.c_str());
+
+  outcome.httpCode = http.POST(String(buildBody(readings, lightMode).c_str()));
+
+  if (outcome.httpCode <= 0) {
+    outcome.error = http.errorToString(outcome.httpCode).c_str();
+    // Причина помилки TLS (наприклад, сертифікат не відповідає серверу)
+    char tlsError[100];
+    if (client.lastError(tlsError, sizeof(tlsError)) != 0) {
+      outcome.error += std::string("; TLS: ") + tlsError;
+    }
+    http.end();
+    return outcome;
+  }
+
+  String response = http.getString();
+  http.end();
+
+  if (outcome.httpCode != kHttpCreated) {
+    outcome.error = "HTTP " + std::to_string(outcome.httpCode) + ": "
+        + std::string(response.c_str()).substr(0, kMaxErrorText);
+    return outcome;
+  }
+  if (!parseReport(response, outcome.report, outcome.violations)) {
+    outcome.error = "некоректна відповідь сервера";
+    return outcome;
+  }
+
+  outcome.ok = true;
+  return outcome;
+}
+
+Файл src/light_token.cpp
+#include "light_token.h"
+
+#include <cstdio>
+#include "mbedtls/md.h"
+
+namespace {
+
+const size_t kTokenBytes = 8;  // 8 байтів = 16 шістнадцяткових символів
+
+}  // namespace
+
+std::string lightSessionToken(const std::string& deviceKey, long bookingId) {
+  std::string message = "light-session:" + std::to_string(bookingId);
+  unsigned char digest[32];
+
+  const mbedtls_md_info_t* sha256 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  mbedtls_md_hmac(sha256,
+                  reinterpret_cast<const unsigned char*>(deviceKey.data()), deviceKey.size(),
+                  reinterpret_cast<const unsigned char*>(message.data()), message.size(),
+                  digest);
+
+  std::string token;
+  char hex[3];
+  for (size_t i = 0; i < kTokenBytes; i++) {
+    snprintf(hex, sizeof(hex), "%02x", digest[i]);
+    token += hex;
+  }
+  return token;
+}
+
+Файл src/local_api.cpp
+#include "local_api.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <WebServer.h>
+#include "light_request.h"
+#include "light_token.h"
+
+using namespace habicore;
+
+namespace {
+
+WebServer server(kLocalApiPort);
+DeviceContext* device = nullptr;
+bool isStarted = false;
+
+void addStatus(JsonDocument& doc) {
+  const ResourceController& c = device->controller;
+  doc["state"] = roomStateName(c.state());
+  doc["mode"] = lightModeName(c.mode());
+
+  JsonArray allowed = doc["allowedModes"].to<JsonArray>();
+  for (int i = 0; i < kLightModeCount; i++) {
+    LightMode mode = static_cast<LightMode>(i);
+    if (c.allowedModes() & maskOf(mode)) {
+      allowed.add(lightModeName(mode));
+    }
+  }
+
+  if (c.hasBooking()) {
+    doc["bookingId"] = c.activeBookingId();
+  } else {
+    doc["bookingId"] = nullptr;
+  }
+}
+
+void sendJson(int status, const JsonDocument& doc) {
+  String body;
+  serializeJson(doc, body);
+  server.send(status, "application/json", body);
+}
+
+void handleStatus() {
+  JsonDocument doc;
+  addStatus(doc);
+  sendJson(200, doc);
+}
+
+void handleLight() {
+  std::string token;
+  std::string modeText;
+  JsonDocument request;
+  if (!deserializeJson(request, server.arg("plain"))) {
+    token = request["token"] | "";
+    modeText = request["mode"] | "";
+  }
+
+  // Очікуваний токен пристрій обчислює сам - так само, як сервер під час поселення
+  const ResourceController& c = device->controller;
+  std::string expected;
+  if (c.hasBooking()) {
+    expected = lightSessionToken(device->settings.deviceKey, c.activeBookingId());
+  }
+
+  LightMode mode = LightMode::Off;
+  LightResult result = checkLightRequest(token, modeText, c.activeBookingId(), expected,
+                                         c.allowedModes(), mode);
+
+  // Правильний токен означає, що телефон мешканця активного бронювання на зв'язку
+  if (result == LightResult::Ok || result == LightResult::NotAllowed) {
+    device->phoneBookingId = c.activeBookingId();
+  }
+  if (result == LightResult::Ok) {
+    device->controller.setMode(mode, millis());
+    // Сервер одразу отримує новий режим і точніше рахує витрату світла
+    device->sendNow = true;
+  }
+
+  device->lastLightResult = lightResultName(result);
+  Serial.printf("[телефон] POST /light, режим \"%s\": %s\r\n", modeText.c_str(), lightResultName(result));
+
+  JsonDocument response;
+  response["result"] = lightResultName(result);
+  addStatus(response);
+  sendJson(lightResultHttpStatus(result), response);
+}
+
+void handleNotFound() {
+  server.send(404, "application/json", "{\"error\":\"not found\"}");
+}
+
+}  // namespace
+
+void localApiBegin(DeviceContext& context) {
+  device = &context;
+  server.on("/status", HTTP_GET, handleStatus);
+  server.on("/light", HTTP_POST, handleLight);
+  server.onNotFound(handleNotFound);
+  server.begin();
+  isStarted = true;
+}
+
+bool localApiStarted() {
+  return isStarted;
+}
+
+void localApiHandle() {
+  if (isStarted) {
+    server.handleClient();
+  }
+}
+
+Файл src/outputs.cpp
+#include "outputs.h"
+
+#include <Arduino.h>
+#include "pins.h"
+
+namespace {
+
+void writeColor(int pin, bool isOn) {
+  bool high = kRgbCommonAnode ? !isOn : isOn;
+  digitalWrite(pin, high ? HIGH : LOW);
+}
+
+}  // namespace
+
+void outputsBegin() {
+  pinMode(kRedPin, OUTPUT);
+  pinMode(kGreenPin, OUTPUT);
+  pinMode(kBluePin, OUTPUT);
+  pinMode(kLightPin, OUTPUT);
+  showIndication(habicore::RgbLevel{false, false, false});
+  setRoomLight(habicore::LightMode::Off);
+}
+
+void setRoomLight(habicore::LightMode mode) {
+  analogWrite(kLightPin, habicore::lightModeBrightness(mode));
+}
+
+void showIndication(const habicore::RgbLevel& level) {
+  writeColor(kRedPin, level.red);
+  writeColor(kGreenPin, level.green);
+  writeColor(kBluePin, level.blue);
+}
+
+Файл src/pins.h
+#pragma once
+
+// Підключення компонентів до ESP32 DevKit у схемі симулятора Wokwi (файл diagram.json)
+
+// RGB-світлодіод індикації стану (спільний катод)
+const int kRedPin = 25;
+const int kGreenPin = 26;
+const int kBluePin = 27;
+
+// true - RGB-світлодіод зі спільним анодом (колір вмикається низьким рівнем)
+const bool kRgbCommonAnode = false;
+
+// Світлодіод освітлення кімнати (яскравість задається ШІМ)
+const int kLightPin = 32;
+
+// Аналогові датчики (входи АЦП1, які працюють разом із Wi-Fi)
+const int kTemperaturePin = 34;  // терморезистор NTC
+const int kLightSensorPin = 35;  // модуль фоторезистора, вихід AO
+const int kWaterLevelPin = 36;   // повзунковий потенціометр (рівень води), вивід VP
+
+Файл diagram.json (схема пристрою в симуляторі Wokwi)
+{
+  "version": 1,
+  "author": "Нестерович Елеонора",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-rgb-led",
+      "id": "rgb",
+      "top": -110,
+      "left": 180,
+      "attrs": {
+        "common": "cathode"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "light",
+      "top": -110,
+      "left": 260,
+      "attrs": {
+        "color": "white"
+      }
+    },
+    {
+      "type": "wokwi-ntc-temperature-sensor",
+      "id": "ntc",
+      "top": -40,
+      "left": -330,
+      "attrs": {
+        "temperature": "22",
+        "beta": "3950"
+      }
+    },
+    {
+      "type": "wokwi-photoresistor-sensor",
+      "id": "ldr",
+      "top": 80,
+      "left": -330,
+      "attrs": {
+        "lux": "300"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "water",
+      "top": 260,
+      "left": -330,
+      "attrs": {
+        "travelLength": "30",
+        "value": "970"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "rgb:R",
+      "esp:25",
+      "red",
+      []
+    ],
+    [
+      "rgb:G",
+      "esp:26",
+      "green",
+      []
+    ],
+    [
+      "rgb:B",
+      "esp:27",
+      "blue",
+      []
+    ],
+    [
+      "rgb:COM",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "light:A",
+      "esp:32",
+      "orange",
+      []
+    ],
+    [
+      "light:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ntc:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "ntc:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "ntc:OUT",
+      "esp:34",
+      "yellow",
+      []
+    ],
+    [
+      "ldr:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "ldr:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "ldr:AO",
+      "esp:35",
+      "yellow",
+      []
+    ],
+    [
+      "water:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "water:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "water:SIG",
+      "esp:VP",
+      "yellow",
+      []
+    ]
+  ],
+  "serialMonitor": {
+    "display": "terminal",
+    "convertEol": true,
+    "newline": "lf"
+  },
+  "dependencies": {}
+}
+
+ДОДАТОК В
+Функції налаштування IoT-клієнта
+
+Файл lib/habicore_core/src/device_settings.cpp
+#include "device_settings.h"
+
+#include <cstdlib>
+
+namespace habicore {
+
+namespace {
+
+const int kDefaultIntervalSec = 10;
+const char kDefaultSsid[] = "Wokwi-GUEST";                         // відкрита мережа симулятора
+const char kDefaultServerUrl[] = "https://host.wokwi.internal:3000";  // комп'ютер, на якому працює симулятор
+const char kDefaultDeviceKey[] = "demo-device-key-room-1";
+const size_t kMaxSsidLength = 32;
+const size_t kMinPasswordLength = 8;
+const size_t kMaxPasswordLength = 63;
+const size_t kMaxUrlLength = 120;
+const size_t kMaxKeyLength = 64;
+const char kHttpsPrefix[] = "https://";
+
+bool startsWith(const std::string& text, const std::string& prefix) {
+  return text.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool parseInt(const std::string& text, int& value) {
+  if (text.empty() || text.size() > 6) {
+    return false;
+  }
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] < '0' || text[i] > '9') {
+      return false;
+    }
+  }
+  value = std::atoi(text.c_str());
+  return true;
+}
+
+}  // namespace
+
+DeviceSettings defaultSettings() {
+  DeviceSettings settings;
+  settings.ssid = kDefaultSsid;
+  settings.serverUrl = kDefaultServerUrl;
+  settings.deviceKey = kDefaultDeviceKey;
+  settings.intervalSec = kDefaultIntervalSec;
+  return settings;
+}
+
+std::string applySetting(DeviceSettings& settings, const std::string& key, const std::string& value) {
+  if (key == "ssid") {
+    if (value.empty() || value.size() > kMaxSsidLength) {
+      return "назва мережі має містити від 1 до 32 символів";
+    }
+    settings.ssid = value;
+  } else if (key == "pass") {
+    bool isOpenNetwork = value.empty();
+    if (!isOpenNetwork && (value.size() < kMinPasswordLength || value.size() > kMaxPasswordLength)) {
+      return "пароль має містити від 8 до 63 символів (або бути порожнім для відкритої мережі)";
+    }
+    settings.password = value;
+  } else if (key == "server") {
+    std::string url = value;
+    while (!url.empty() && url[url.size() - 1] == '/') {
+      url.erase(url.size() - 1);
+    }
+    if (!startsWith(url, kHttpsPrefix) || url.size() <= sizeof(kHttpsPrefix) - 1 || url.size() > kMaxUrlLength) {
+      return "адреса має починатися з https://, наприклад https://host.wokwi.internal:3000";
+    }
+    settings.serverUrl = url;
+  } else if (key == "key") {
+    if (value.empty() || value.size() > kMaxKeyLength || value.find(' ') != std::string::npos) {
+      return "ключ пристрою має містити від 1 до 64 символів без пробілів";
+    }
+    settings.deviceKey = value;
+  } else if (key == "interval") {
+    int seconds = 0;
+    if (!parseInt(value, seconds) || seconds < kMinIntervalSec || seconds > kMaxIntervalSec) {
+      return "інтервал має бути цілим числом від 5 до 300 секунд";
+    }
+    settings.intervalSec = seconds;
+  } else {
+    return "невідомий параметр (ssid, pass, server, key, interval)";
+  }
+  return "";
+}
+
+bool isReadyForServer(const DeviceSettings& settings, std::string& missing) {
+  if (settings.ssid.empty()) {
+    missing = "мережа Wi-Fi (set ssid)";
+  } else if (settings.serverUrl.empty()) {
+    missing = "адреса сервера (set server)";
+  } else if (settings.deviceKey.empty()) {
+    missing = "ключ пристрою (set key)";
+  } else if (settings.caCert.empty()) {
+    missing = "сертифікат сервера (cert)";
+  } else {
+    missing = "";
+    return true;
+  }
+  return false;
+}
+
+std::string measurementsUrl(const DeviceSettings& settings) {
+  return settings.serverUrl + "/api/measurements";
+}
+
+bool isPemCertificate(const std::string& text) {
+  return text.find("-----BEGIN CERTIFICATE-----") != std::string::npos
+      && text.find("-----END CERTIFICATE-----") != std::string::npos;
+}
+
+std::string maskSecret(const std::string& value) {
+  if (value.empty()) {
+    return "(не задано)";
+  }
+  if (value.size() <= 4) {
+    return "****";
+  }
+  return value.substr(0, 4) + "****";
+}
+
+}  // namespace habicore
+
+Файл lib/habicore_core/src/commands.cpp
+#include "commands.h"
+
+namespace habicore {
+
+namespace {
+
+const char kSpaces[] = " \t\r\n";
+
+// Відділяє перше слово рядка; rest - решта рядка без початкових пробілів
+std::string takeWord(const std::string& text, std::string& rest) {
+  size_t end = text.find_first_of(kSpaces);
+  if (end == std::string::npos) {
+    rest = "";
+    return text;
+  }
+  rest = trim(text.substr(end));
+  return text.substr(0, end);
+}
+
+}  // namespace
+
+std::string trim(const std::string& text) {
+  size_t first = text.find_first_not_of(kSpaces);
+  if (first == std::string::npos) {
+    return "";
+  }
+  size_t last = text.find_last_not_of(kSpaces);
+  return text.substr(first, last - first + 1);
+}
+
+Command parseCommand(const std::string& line) {
+  Command command;
+  std::string rest;
+  command.name = takeWord(trim(line), rest);
+  command.arg = takeWord(rest, command.value);
+  return command;
+}
+
+}  // namespace habicore
+
+Файл src/settings_store.cpp
+#include "settings_store.h"
+
+#include <Preferences.h>
+#include "server_cert.h"
+
+namespace {
+
+const char kNamespace[] = "habicore";
+
+// Значення з пам'яті; якщо його ще не збережено - значення за замовчуванням
+// (перевірка isKey потрібна, щоб бібліотека не виводила повідомлення про відсутній ключ)
+std::string readString(Preferences& prefs, const char* key, const std::string& fallback) {
+  if (!prefs.isKey(key)) {
+    return fallback;
+  }
+  return std::string(prefs.getString(key, fallback.c_str()).c_str());
+}
+
+}  // namespace
+
+void loadSettings(habicore::DeviceSettings& settings) {
+  habicore::DeviceSettings defaults = habicore::defaultSettings();
+  defaults.caCert = kDefaultServerCert;
+
+  Preferences prefs;
+  prefs.begin(kNamespace, false);
+  settings.ssid = readString(prefs, "ssid", defaults.ssid);
+  settings.password = readString(prefs, "pass", defaults.password);
+  settings.serverUrl = readString(prefs, "server", defaults.serverUrl);
+  settings.deviceKey = readString(prefs, "key", defaults.deviceKey);
+  settings.caCert = readString(prefs, "cert", defaults.caCert);
+  settings.intervalSec = prefs.getInt("interval", defaults.intervalSec);
+  prefs.end();
+}
+
+void saveSettings(const habicore::DeviceSettings& settings) {
+  Preferences prefs;
+  prefs.begin(kNamespace, false);
+  prefs.putString("ssid", settings.ssid.c_str());
+  prefs.putString("pass", settings.password.c_str());
+  prefs.putString("server", settings.serverUrl.c_str());
+  prefs.putString("key", settings.deviceKey.c_str());
+  prefs.putString("cert", settings.caCert.c_str());
+  prefs.putInt("interval", settings.intervalSec);
+  prefs.end();
+}
+
+void clearSettings() {
+  Preferences prefs;
+  prefs.begin(kNamespace, false);
+  prefs.clear();
+  prefs.end();
+}
+
+Файл src/console.cpp
+#include "console.h"
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <cstdlib>
+#include "local_api.h"
+#include "commands.h"
+#include "indication.h"
+#include "settings_store.h"
+
+using namespace habicore;
+
+namespace {
+
+const size_t kMaxLineLength = 200;
+const size_t kMaxCertLength = 3000;
+
+std::string line;
+bool isReadingCert = false;
+std::string certBuffer;
+
+void printSettings(const DeviceContext& device) {
+  const DeviceSettings& s = device.settings;
+  Serial.println("Налаштування:");
+  Serial.printf("  ssid      %s\r\n", s.ssid.empty() ? "(не задано)" : s.ssid.c_str());
+  Serial.printf("  pass      %s\r\n", s.password.empty() ? "(не задано)" : "********");
+  Serial.printf("  server    %s\r\n", s.serverUrl.empty() ? "(не задано)" : s.serverUrl.c_str());
+  Serial.printf("  key       %s\r\n", maskSecret(s.deviceKey).c_str());
+  Serial.printf("  interval  %d с\r\n", s.intervalSec);
+  if (s.caCert.empty()) {
+    Serial.println("  cert      (не задано)");
+  } else {
+    Serial.printf("  cert      є, %u байт\r\n", static_cast<unsigned>(s.caCert.size()));
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("Wi-Fi: підключено, IP %s\r\n", WiFi.localIP().toString().c_str());
+  } else {
+    Serial.println("Wi-Fi: не підключено");
+  }
+  if (localApiStarted()) {
+    Serial.printf("Локальний HTTP-інтерфейс: http://%s/status (у симуляторі: http://localhost:8180/status)\r\n",
+                  WiFi.localIP().toString().c_str());
+  } else {
+    Serial.println("Локальний HTTP-інтерфейс: запуститься після підключення до Wi-Fi");
+  }
+}
+
+void printStatus(const DeviceContext& device) {
+  const ResourceController& c = device.controller;
+  Serial.println("Стан кімнати:");
+  if (c.hasBooking()) {
+    Serial.printf("  бронювання   %ld (активне)\r\n", c.activeBookingId());
+  } else {
+    Serial.println("  бронювання   немає активного");
+  }
+  if (c.hasLimits()) {
+    const Limits& l = c.limits();
+    Serial.printf("  вода         %.2f з %.1f\r\n", c.waterUsed(), l.waterLimit);
+    Serial.printf("  світло       %.3f з %.1f\r\n", c.lightUsed(), l.lightLimit);
+    Serial.printf("  температура  допустимо %.1f..%.1f °C\r\n", l.tempMin, l.tempMax);
+  } else {
+    Serial.println("  ліміти       ще не отримано від сервера");
+  }
+  if (device.hasReadings) {
+    const Readings& r = device.lastReadings;
+    Serial.printf("  датчики      вода %.1f %%, освітленість %.0f лк, температура %.1f °C\r\n",
+                  r.waterLevel, r.illuminance, r.temperature);
+  }
+  Serial.printf("  стан         %s\r\n", roomStateName(c.state()));
+  Serial.printf("  світло       %s, дозволено: %s\r\n",
+                lightModeName(c.mode()), maskToString(c.allowedModes()).c_str());
+  Indication indication = chooseIndication(c.state(), c.hasBooking(), device.isPhoneLinked());
+  Serial.printf("  індикація    %s\r\n", indicationName(indication));
+
+  if (device.lastReportMs == 0) {
+    Serial.println("  сервер       відповідей ще не було");
+  } else {
+    Serial.printf("  сервер       остання відповідь %lu с тому\r\n", (millis() - device.lastReportMs) / 1000);
+  }
+  if (!device.lastError.empty()) {
+    Serial.printf("  помилка      %s\r\n", device.lastError.c_str());
+  }
+  Serial.printf("  телефон      %s, остання команда світла: %s\r\n",
+                device.isPhoneLinked() ? "на зв'язку" : "не надсилав команд", device.lastLightResult.c_str());
+}
+
+void handleSet(DeviceContext& device, const Command& command) {
+  std::string error = applySetting(device.settings, command.arg, command.value);
+  if (!error.empty()) {
+    Serial.printf("Помилка: %s\r\n", error.c_str());
+    return;
+  }
+  saveSettings(device.settings);
+  Serial.printf("Параметр %s збережено\r\n", command.arg.c_str());
+
+  if (command.arg == "ssid" || command.arg == "pass") {
+    device.wifiChanged = true;
+  }
+}
+
+void finishCert(DeviceContext& device) {
+  isReadingCert = false;
+  if (!isPemCertificate(certBuffer)) {
+    Serial.println("Помилка: це не сертифікат у форматі PEM");
+    return;
+  }
+  device.settings.caCert = certBuffer;
+  saveSettings(device.settings);
+  Serial.printf("Сертифікат сервера збережено (%u байт)\r\n", static_cast<unsigned>(certBuffer.size()));
+}
+
+// Рядки сертифіката збираються до рядка -----END CERTIFICATE-----
+void handleCertLine(DeviceContext& device, const std::string& text) {
+  if (text == "cancel") {
+    isReadingCert = false;
+    Serial.println("Введення сертифіката скасовано");
+    return;
+  }
+  certBuffer += text + "\n";
+  if (text.find("-----END CERTIFICATE-----") != std::string::npos) {
+    finishCert(device);
+  } else if (certBuffer.size() > kMaxCertLength) {
+    isReadingCert = false;
+    Serial.println("Помилка: сертифікат завеликий");
+  }
+}
+
+void handleLine(DeviceContext& device, const std::string& text) {
+  if (isReadingCert) {
+    handleCertLine(device, text);
+    return;
+  }
+
+  Command command = parseCommand(text);
+  if (command.name.empty()) {
+    return;
+  }
+
+  if (command.name == "help") {
+    consolePrintHelp();
+  } else if (command.name == "show") {
+    printSettings(device);
+  } else if (command.name == "status") {
+    printStatus(device);
+  } else if (command.name == "set") {
+    handleSet(device, command);
+  } else if (command.name == "cert") {
+    isReadingCert = true;
+    certBuffer = "";
+    Serial.println("Вставте вміст файлу server.crt (або введіть cancel)");
+  } else if (command.name == "send") {
+    device.sendNow = true;
+  } else if (command.name == "reboot") {
+    Serial.println("Перезавантаження...");
+    delay(200);
+    ESP.restart();
+  } else if (command.name == "factory-reset") {
+    clearSettings();
+    Serial.println("Заводські налаштування відновлено, перезавантаження...");
+    delay(200);
+    ESP.restart();
+  } else {
+    Serial.printf("Невідома команда \"%s\". Перелік команд: help\r\n", command.name.c_str());
+  }
+}
+
+}  // namespace
+
+void consolePrintHelp() {
+  Serial.println("Команди:");
+  Serial.println("  help                    перелік команд");
+  Serial.println("  show                    налаштування і стан підключень");
+  Serial.println("  status                  ліміти, витрата, стан кімнати, режим світла");
+  Serial.println("  set ssid <назва>        мережа Wi-Fi");
+  Serial.println("  set pass <пароль>       пароль Wi-Fi (без значення - відкрита мережа)");
+  Serial.println("  set server <адреса>     адреса сервера, наприклад https://host.wokwi.internal:3000");
+  Serial.println("  set key <ключ>          ключ пристрою кімнати");
+  Serial.println("  set interval <секунди>  інтервал вимірювань (5-300)");
+  Serial.println("  cert                    ввести сертифікат сервера (вміст server.crt)");
+  Serial.println("  send                    надіслати вимірювання зараз");
+  Serial.println("  reboot                  перезавантаження");
+  Serial.println("  factory-reset           відновлення заводських налаштувань");
+}
+
+void consolePoll(DeviceContext& device) {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+
+    // Кінець рядка - \n або \r (порожні рядки пропускаються)
+    if (c == '\n' || c == '\r') {
+      std::string text = trim(line);
+      line.clear();
+      if (!text.empty()) {
+        handleLine(device, text);
+      }
+    } else if (line.size() < kMaxLineLength) {
+      line += c;
+    }
+  }
+}
+
+Файл platformio.ini
+; HabiCore IoT-клієнт (ESP32 DevKit, Arduino framework), виконується в симуляторі Wokwi
+;   pio run                  - збирання мікропрограми (.pio/build/esp32dev/firmware.bin)
+;   F1 -> Wokwi: Start Simulator - запуск у симуляторі (файли wokwi.toml і diagram.json)
+;   pio test -e native       - модульні тести логіки на комп'ютері
+
+[platformio]
+default_envs = esp32dev
+
+[env:esp32dev]
+platform = espressif32@^6.9.0
+board = esp32dev
+framework = arduino
+lib_deps = bblanchon/ArduinoJson@^7.2.0
+test_ignore = *
+
+[env:native]
+platform = native
+test_framework = unity
+build_flags = -Wall
+
+Файл wokwi.toml
+# Налаштування симулятора Wokwi для VS Code.
+# Перед запуском симулятора мікропрограму потрібно зібрати: pio run
+[wokwi]
+version = 1
+firmware = '.pio/build/esp32dev/firmware.bin'
+elf = '.pio/build/esp32dev/firmware.elf'
+
+# Локальний HTTP-інтерфейс пристрою (порт 80) доступний на комп'ютері як http://localhost:8180
+[[net.forward]]
+from = "localhost:8180"
+to = "target:80"
+
+ДОДАТОК Г
+Зміни серверної частини
+
+Файл src/https-server.js
+'use strict';
+
+const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
+
+// Створює HTTP-сервер для застосунку Express.
+// Якщо файли ключа та сертифіката існують, сервер працює за HTTPS
+// (цього потребує IoT-клієнт ESP32), інакше - за HTTP.
+function createServer(app, { tlsKeyFile, tlsCertFile }) {
+  const hasCertificate = fs.existsSync(tlsKeyFile) && fs.existsSync(tlsCertFile);
+
+  if (!hasCertificate) {
+    return { server: http.createServer(app), protocol: 'http' };
+  }
+
+  const options = {
+    key: fs.readFileSync(tlsKeyFile),
+    cert: fs.readFileSync(tlsCertFile),
+  };
+  return { server: https.createServer(options, app), protocol: 'https' };
+}
+
+module.exports = { createServer };
+
+Файл src/make-cert.js
+'use strict';
+
+// Створює самопідписаний сертифікат HTTPS для сервера.
+// Запуск: npm run cert                  - для host.wokwi.internal, localhost і IPv4-адрес комп'ютера
+//         npm run cert -- 192.168.0.105 - додатково лише для вказаної адреси
+// Сертифікат також записується у файл ../iot-client/src/server_cert.h,
+// щоб мікропрограма IoT-клієнта перевіряла сервер без ручного введення сертифіката.
+// Потрібна програма openssl (у Windows вона входить до складу Git for Windows).
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const DEFAULT_OUT_DIR = path.join(__dirname, '..', 'data', 'certs');
+const FIRMWARE_HEADER = path.join(__dirname, '..', '..', 'iot-client', 'src', 'server_cert.h');
+const VALID_DAYS = 365;
+
+// Ім'я, за яким симульований у Wokwi пристрій звертається до комп'ютера
+const SIMULATOR_HOST = 'host.wokwi.internal';
+
+// Шляхи до openssl, які перевіряються, якщо програми немає в PATH
+const WINDOWS_OPENSSL = [
+  'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
+  'C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe',
+];
+
+function findOpenssl() {
+  const candidates = ['openssl', ...WINDOWS_OPENSSL];
+  for (const candidate of candidates) {
+    try {
+      execFileSync(candidate, ['version'], { stdio: 'ignore' });
+      return candidate;
+    } catch {
+      // пробуємо наступний варіант
+    }
+  }
+  return null;
+}
+
+// IPv4-адреси комп'ютера в локальній мережі
+function localAddresses() {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((item) => item && item.family === 'IPv4' && !item.internal)
+    .map((item) => item.address);
+}
+
+// Перелік імен сертифіката. Кожна IP-адреса записується двічі:
+// як IP (для браузера та Node.js) і як DNS-ім'я (для старих версій mbedTLS на ESP32).
+function buildSubjectAltName(addresses) {
+  const names = [`DNS:${SIMULATOR_HOST}`, 'DNS:localhost', 'IP:127.0.0.1'];
+  for (const address of addresses) {
+    names.push(`IP:${address}`, `DNS:${address}`);
+  }
+  return names.join(',');
+}
+
+// Заголовний файл C++ із сертифікатом у вигляді рядка
+function buildCertHeader(pem) {
+  const lines = pem.trim().split(/\r?\n/).map((line) => `    "${line}\\n"`);
+  return [
+    '#pragma once',
+    '',
+    '// Сертифікат сервера за замовчуванням (формат PEM).',
+    '// Файл створено командою сервера "npm run cert". Сертифікат можна також',
+    '// змінити без перезбирання - командою "cert" у консолі пристрою.',
+    'const char kDefaultServerCert[] =',
+    `${lines.join('\n')};`,
+    '',
+  ].join('\n');
+}
+
+function makeCert({ addresses, outDir = DEFAULT_OUT_DIR, openssl = findOpenssl() }) {
+  if (!openssl) {
+    throw new Error('Програму openssl не знайдено. Встановіть Git for Windows або OpenSSL.');
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const keyFile = path.join(outDir, 'server.key');
+  const certFile = path.join(outDir, 'server.crt');
+
+  // Ключ на еліптичній кривій P-256: TLS-рукостискання на ESP32 значно швидше, ніж з RSA
+  execFileSync(openssl, [
+    'req', '-x509', '-nodes', '-sha256',
+    '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+    '-days', String(VALID_DAYS),
+    '-keyout', keyFile,
+    '-out', certFile,
+    '-subj', `/CN=${SIMULATOR_HOST}`,
+    '-addext', `subjectAltName=${buildSubjectAltName(addresses)}`,
+  ], { stdio: 'ignore' });
+
+  return { keyFile, certFile };
+}
+
+module.exports = { makeCert, buildSubjectAltName, buildCertHeader, localAddresses, SIMULATOR_HOST };
+
+if (require.main === module) {
+  const fromArgs = process.argv.slice(2);
+  const addresses = fromArgs.length > 0 ? fromArgs : localAddresses();
+
+  try {
+    const { keyFile, certFile } = makeCert({ addresses });
+    console.log(`Сертифікат створено для: ${SIMULATOR_HOST}, localhost, ${addresses.join(', ') || '-'}`);
+    console.log(`Ключ:       ${keyFile}`);
+    console.log(`Сертифікат: ${certFile}`);
+
+    if (fs.existsSync(path.dirname(FIRMWARE_HEADER))) {
+      fs.writeFileSync(FIRMWARE_HEADER, buildCertHeader(fs.readFileSync(certFile, 'utf8')));
+      console.log(`Сертифікат записано в ${FIRMWARE_HEADER}: зберіть мікропрограму знову (pio run)`);
+    } else {
+      console.log('Вміст server.crt потрібно передати на пристрій командою "cert" у консолі.');
+    }
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+}
+
+Файл src/server.js
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('./config');
+const { createSequelize } = require('./db');
+const { initModels } = require('./models');
+const { createApp } = require('./app');
+const { createServer } = require('./https-server');
+const { createActionLogger } = require('./logger');
+const { startScheduler } = require('./services/scheduler');
+const { seed } = require('./seed');
+
+// sync() не додає нові стовпці до вже створених таблиць.
+// Якщо файл БД створено попередньою версією, його потрібно створити заново.
+async function checkSchemaIsCurrent(sequelize) {
+  const queryInterface = sequelize.getQueryInterface();
+  const bookings = await queryInterface.describeTable('bookings');
+  const measurements = await queryInterface.describeTable('measurements');
+
+  if (!bookings.waterUsed || !measurements.lightMode) {
+    throw new Error('Структура БД застаріла. Виконайте "npm run db:reset" і запустіть сервер знову.');
+  }
+}
+
+// Зміни у settings.json застосовуються без перезапуску сервера.
+// Некоректний файл не застосовується, сервер працює з попередніми значеннями.
+function watchSettingsFile({ services, log }) {
+  fs.watchFile(config.settingsFile, { interval: 2000 }, () => {
+    try {
+      const { changes } = services.settings.reload();
+      if (changes) {
+        console.log(`Системні параметри оновлено: ${changes}`);
+        log({}, 'reload_settings', 'Settings', null, changes)
+          .catch((err) => console.error('Action log error:', err.message));
+      }
+    } catch (err) {
+      console.error(`settings.json не застосовано: ${err.message}`);
+    }
+  });
+}
+
+async function main() {
+  // Для файлової БД потрібно, щоб папка існувала
+  if (config.dbStorage !== ':memory:') {
+    fs.mkdirSync(path.dirname(config.dbStorage), { recursive: true });
+  }
+
+  const sequelize = createSequelize(config.dbStorage);
+  const models = initModels(sequelize);
+
+  await sequelize.sync();
+  await checkSchemaIsCurrent(sequelize);
+  await seed(models);
+
+  const app = createApp(models, config);
+
+  // Сервер слухає всі мережеві інтерфейси, щоб до нього міг підключитися ESP32 з локальної мережі
+  const { server, protocol } = createServer(app, config);
+  server.listen(config.port, () => {
+    console.log(`HabiCore API: ${protocol}://localhost:${config.port}/api`);
+    console.log(`Документація: ${protocol}://localhost:${config.port}/api-docs`);
+    if (protocol === 'http') {
+      console.log('Сертифікат HTTPS не знайдено (npm run cert), сервер працює за HTTP');
+    }
+    console.log(`LLM-пояснення: ${config.llmApiKey ? config.llmModel : 'вимкнено, використовується шаблон'}`);
+  });
+
+  const log = createActionLogger(models);
+
+  // Фонові завдання: статуси бронювань, нічний розрахунок агрегатів і очищення архіву
+  startScheduler({ services: app.locals.services, config, log });
+  watchSettingsFile({ services: app.locals.services, log });
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+
+ДОДАТОК Д
+Модульні тести
+
+Файл iot-client/test/test_core/test_main.cpp
+// Модульні тести логіки IoT-клієнта (без плати ESP32).
+// Запуск на комп'ютері: pio test -e native
+
+#include <unity.h>
+
+#include "commands.h"
+#include "device_settings.h"
+#include "indication.h"
+#include "light_mode.h"
+#include "light_request.h"
+#include "resource_control.h"
+#include "sensors.h"
+
+using namespace habicore;
+
+void setUp() {}
+void tearDown() {}
+
+// ---------- Допоміжні дані ----------
+
+Limits makeLimits() {
+  Limits limits;
+  limits.waterLimit = 10;
+  limits.lightLimit = 1;
+  limits.tempMin = 18;
+  limits.tempMax = 26;
+  return limits;
+}
+
+ServerReport bookingReport(float waterUsed, float lightUsed) {
+  ServerReport report = emptyReport();
+  report.limits = makeLimits();
+  report.activeBookingId = 7;
+  report.waterUsed = waterUsed;
+  report.lightUsed = lightUsed;
+  report.state = RoomState::Normal;
+  report.allowedModes = kAllModes;
+  return report;
+}
+
+const unsigned long kMinute = 60UL * 1000UL;
+
+// Датчик із заданими послідовностями значень (для перевірки фільтра)
+class FakeSensor : public SensorSource {
+ public:
+  FakeSensor(const float* temps, int count) : temps_(temps), count_(count), index_(0) {}
+  Readings read() {
+    Readings r;
+    r.waterLevel = 50;
+    r.illuminance = 100;
+    r.temperature = temps_[index_ % count_];
+    index_++;
+    return r;
+  }
+  int calls() const { return index_; }
+
+ private:
+  const float* temps_;
+  int count_;
+  int index_;
+};
+
+// ---------- Режими світла ----------
+
+void test_light_mode_names_and_power() {
+  LightMode mode = LightMode::Off;
+  TEST_ASSERT_TRUE(parseLightMode("medium", mode));
+  TEST_ASSERT_EQUAL(LightMode::Medium, mode);
+  TEST_ASSERT_FALSE(parseLightMode("max", mode));
+  TEST_ASSERT_EQUAL_STRING("high", lightModeName(LightMode::High));
+  TEST_ASSERT_EQUAL(3, lightModePower(LightMode::High));
+  TEST_ASSERT_EQUAL(0, lightModeBrightness(LightMode::Off));
+}
+
+void test_highest_allowed_and_mask_text() {
+  ModeMask offLow = maskOf(LightMode::Off) | maskOf(LightMode::Low);
+  TEST_ASSERT_EQUAL(LightMode::Low, highestAllowed(offLow));
+  TEST_ASSERT_EQUAL(LightMode::High, highestAllowed(kAllModes));
+  TEST_ASSERT_EQUAL(LightMode::Off, highestAllowed(0));
+  TEST_ASSERT_EQUAL_STRING("off,low", maskToString(offLow).c_str());
+}
+
+// ---------- Перевірка лімітів ----------
+
+void test_without_booking_only_off_allowed() {
+  Evaluation e = evaluateLimits(makeLimits(), false, 0, 0, 22);
+  TEST_ASSERT_EQUAL(kOnlyOff, e.allowedModes);
+  TEST_ASSERT_EQUAL(RoomState::Normal, e.state);
+}
+
+void test_temperature_out_of_range_is_violation() {
+  TEST_ASSERT_EQUAL(RoomState::Violation, evaluateLimits(makeLimits(), false, 0, 0, 30).state);
+  TEST_ASSERT_EQUAL(RoomState::Violation, evaluateLimits(makeLimits(), true, 0, 0, 15).state);
+}
+
+void test_warning_limits_light_modes() {
+  Evaluation e = evaluateLimits(makeLimits(), true, 0, 0.8f, 22);
+  TEST_ASSERT_EQUAL(RoomState::Warning, e.state);
+  TEST_ASSERT_EQUAL(maskOf(LightMode::Off) | maskOf(LightMode::Low), e.allowedModes);
+}
+
+void test_exhausted_light_limit_allows_only_off() {
+  Evaluation atLimit = evaluateLimits(makeLimits(), true, 0, 1.0f, 22);
+  TEST_ASSERT_EQUAL(kOnlyOff, atLimit.allowedModes);
+  TEST_ASSERT_EQUAL(RoomState::Warning, atLimit.state);
+
+  Evaluation over = evaluateLimits(makeLimits(), true, 11, 0, 22);
+  TEST_ASSERT_EQUAL(RoomState::Violation, over.state);
+  TEST_ASSERT_EQUAL(kAllModes, over.allowedModes);
+}
+
+// ---------- Контролер ресурсів ----------
+
+void test_controller_without_server_keeps_light_off() {
+  ResourceController controller;
+  controller.onMeasurement(90, 22, 0);
+  TEST_ASSERT_FALSE(controller.setMode(LightMode::Low, 0));
+  TEST_ASSERT_EQUAL(LightMode::Off, controller.mode());
+}
+
+void test_controller_accepts_allowed_mode() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0), 0);
+  TEST_ASSERT_TRUE(controller.hasBooking());
+  TEST_ASSERT_TRUE(controller.setMode(LightMode::High, 0));
+  TEST_ASSERT_EQUAL(LightMode::High, controller.mode());
+}
+
+void test_server_report_lowers_forbidden_mode() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0), 0);
+  controller.setMode(LightMode::High, 0);
+
+  ServerReport report = bookingReport(0, 0.85f);
+  report.allowedModes = maskOf(LightMode::Off) | maskOf(LightMode::Low);
+  controller.applyServerReport(report, kMinute);
+  TEST_ASSERT_EQUAL(LightMode::Low, controller.mode());
+  TEST_ASSERT_FALSE(controller.setMode(LightMode::Medium, kMinute));
+}
+
+void test_local_light_accounting_switches_light_off() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0.5f), 0);
+  controller.setMode(LightMode::High, 0);
+
+  // high = 3 одиниці на годину: за 4 хвилини витрата 0.2, разом 0.7 - менше порогу 0.8
+  controller.onMeasurement(90, 22, 4 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.7f, controller.lightUsed());
+  TEST_ASSERT_EQUAL(LightMode::High, controller.mode());
+
+  // Ще 5 хвилин без зв'язку з сервером: 0.95 - поріг попередження, дозволено лише off і low
+  controller.onMeasurement(90, 22, 9 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.95f, controller.lightUsed());
+  TEST_ASSERT_EQUAL(RoomState::Warning, controller.state());
+  TEST_ASSERT_EQUAL(LightMode::Low, controller.mode());
+
+  // Режим low ще 5 хвилин: понад 1.0 - ліміт перевищено, світло вимикається
+  controller.onMeasurement(90, 22, 14 * kMinute);
+  TEST_ASSERT_TRUE(controller.lightUsed() > 1.0f);
+  TEST_ASSERT_EQUAL(RoomState::Violation, controller.state());
+  TEST_ASSERT_EQUAL(LightMode::Off, controller.mode());
+}
+
+void test_long_gap_is_limited() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0), 0);
+  controller.setMode(LightMode::Low, 0);
+  // Проміжок 60 хвилин враховується як 5 хвилин (kMaxGapMs)
+  controller.onMeasurement(90, 22, 60 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 5.0f / 60.0f, controller.lightUsed());
+}
+
+void test_local_water_accounting_detects_violation() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(8, 0), 0);
+  controller.onMeasurement(90, 22, kMinute);
+  controller.onMeasurement(91, 22, 2 * kMinute);   // поповнення не враховується
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 8.0f, controller.waterUsed());
+  TEST_ASSERT_EQUAL(RoomState::Warning, controller.state());
+
+  controller.onMeasurement(88, 22, 3 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 11.0f, controller.waterUsed());
+  TEST_ASSERT_EQUAL(RoomState::Violation, controller.state());
+}
+
+void test_server_report_replaces_local_estimate() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0), 0);
+  controller.onMeasurement(90, 22, kMinute);
+  controller.onMeasurement(85, 22, 2 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 5.0f, controller.waterUsed());
+
+  controller.applyServerReport(bookingReport(4, 0), 2 * kMinute);
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 4.0f, controller.waterUsed());
+}
+
+void test_booking_end_turns_light_off() {
+  ResourceController controller;
+  controller.applyServerReport(bookingReport(0, 0), 0);
+  controller.setMode(LightMode::Medium, 0);
+
+  ServerReport finished = emptyReport();
+  finished.limits = makeLimits();
+  controller.applyServerReport(finished, kMinute);
+  TEST_ASSERT_FALSE(controller.hasBooking());
+  TEST_ASSERT_EQUAL(LightMode::Off, controller.mode());
+}
+
+// ---------- Індикація ----------
+
+void test_indication_priority() {
+  TEST_ASSERT_EQUAL(Indication::Violation, chooseIndication(RoomState::Violation, true, false));
+  TEST_ASSERT_EQUAL(Indication::WaitingPhone, chooseIndication(RoomState::Normal, true, false));
+  TEST_ASSERT_EQUAL(Indication::Normal, chooseIndication(RoomState::Warning, true, true));
+  TEST_ASSERT_EQUAL(Indication::Normal, chooseIndication(RoomState::Normal, false, false));
+}
+
+void test_indication_colors_and_blinking() {
+  RgbLevel red = indicationLevel(Indication::Violation, 0);
+  TEST_ASSERT_TRUE(red.red);
+  TEST_ASSERT_FALSE(red.green);
+  TEST_ASSERT_TRUE(indicationLevel(Indication::Normal, 0).green);
+  TEST_ASSERT_TRUE(indicationLevel(Indication::WaitingPhone, 100).blue);
+  TEST_ASSERT_FALSE(indicationLevel(Indication::WaitingPhone, 600).blue);
+}
+
+// ---------- Датчики ----------
+
+void test_median() {
+  float odd[] = {5, 1, 3};
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 3.0f, median(odd, 3));
+  float even[] = {4, 1, 3, 2};
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 2.5f, median(even, 4));
+}
+
+void test_filter_removes_outlier() {
+  const float temps[] = {22.0f, 22.2f, 35.0f, 21.9f, 22.1f};
+  FakeSensor sensor(temps, 5);
+  Readings r = readFiltered(sensor, 5);
+  TEST_ASSERT_EQUAL(5, sensor.calls());
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 22.1f, r.temperature);
+}
+
+void test_adc_to_temperature() {
+  // Середина шкали АЦП - опір NTC дорівнює опору дільника, тобто 25 °C
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 25.0f, adcToTemperature(2048));
+  // Більша температура - менший опір NTC - менше значення АЦП
+  TEST_ASSERT_TRUE(adcToTemperature(1000) > 40.0f);
+  TEST_ASSERT_TRUE(adcToTemperature(3000) < 10.0f);
+  // Крайні значення не призводять до ділення на нуль
+  TEST_ASSERT_TRUE(adcToTemperature(0) > -100.0f);
+  TEST_ASSERT_TRUE(adcToTemperature(4095) < 200.0f);
+}
+
+void test_adc_to_illuminance_and_water() {
+  // 5/6 шкали - опір фоторезистора 50 кОм, що відповідає 10 лк
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 10.0f, adcToIlluminance(3413));
+  TEST_ASSERT_TRUE(adcToIlluminance(500) > adcToIlluminance(2000));
+  TEST_ASSERT_TRUE(adcToIlluminance(0) <= 100000.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, adcToWaterLevel(0));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 100.0f, adcToWaterLevel(4095));
+  TEST_ASSERT_FLOAT_WITHIN(0.1f, 50.0f, adcToWaterLevel(2048));
+  TEST_ASSERT_FLOAT_WITHIN(0.001f, 100.0f, adcToWaterLevel(5000));
+}
+
+// ---------- Налаштування ----------
+
+void test_apply_settings() {
+  DeviceSettings s = defaultSettings();
+  TEST_ASSERT_EQUAL(10, s.intervalSec);
+  TEST_ASSERT_EQUAL_STRING("Wokwi-GUEST", s.ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("https://host.wokwi.internal:3000", s.serverUrl.c_str());
+  TEST_ASSERT_EQUAL_STRING("demo-device-key-room-1", s.deviceKey.c_str());
+  TEST_ASSERT_EQUAL_STRING("", applySetting(s, "ssid", "Home WiFi").c_str());
+  TEST_ASSERT_EQUAL_STRING("", applySetting(s, "server", "https://192.168.0.105:3000/").c_str());
+  TEST_ASSERT_EQUAL_STRING("https://192.168.0.105:3000", s.serverUrl.c_str());
+  TEST_ASSERT_EQUAL_STRING("https://192.168.0.105:3000/api/measurements", measurementsUrl(s).c_str());
+  TEST_ASSERT_EQUAL_STRING("", applySetting(s, "interval", "30").c_str());
+  TEST_ASSERT_EQUAL(30, s.intervalSec);
+}
+
+void test_reject_invalid_settings() {
+  DeviceSettings s = defaultSettings();
+  TEST_ASSERT_TRUE(applySetting(s, "server", "http://192.168.0.105:3000").size() > 0);
+  TEST_ASSERT_TRUE(applySetting(s, "interval", "2").size() > 0);
+  TEST_ASSERT_TRUE(applySetting(s, "interval", "ten").size() > 0);
+  TEST_ASSERT_TRUE(applySetting(s, "pass", "short").size() > 0);
+  TEST_ASSERT_TRUE(applySetting(s, "key", "with space").size() > 0);
+  TEST_ASSERT_TRUE(applySetting(s, "color", "red").size() > 0);
+  TEST_ASSERT_EQUAL(10, s.intervalSec);
+  TEST_ASSERT_EQUAL_STRING("", applySetting(s, "pass", "").c_str());
+}
+
+void test_ready_for_server() {
+  DeviceSettings s = defaultSettings();
+  std::string missing;
+  s.ssid = "";
+  TEST_ASSERT_FALSE(isReadyForServer(s, missing));
+  TEST_ASSERT_EQUAL_STRING("мережа Wi-Fi (set ssid)", missing.c_str());
+  applySetting(s, "ssid", "Wokwi-GUEST");
+  TEST_ASSERT_FALSE(isReadyForServer(s, missing));
+  TEST_ASSERT_EQUAL_STRING("сертифікат сервера (cert)", missing.c_str());
+  s.caCert = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n";
+  TEST_ASSERT_TRUE(isPemCertificate(s.caCert));
+  TEST_ASSERT_TRUE(isReadyForServer(s, missing));
+  TEST_ASSERT_EQUAL_STRING("demo****", maskSecret(s.deviceKey).c_str());
+}
+
+// ---------- Команди ----------
+
+void test_parse_console_command() {
+  Command c = parseCommand("  set ssid My Home WiFi \r\n");
+  TEST_ASSERT_EQUAL_STRING("set", c.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("ssid", c.arg.c_str());
+  TEST_ASSERT_EQUAL_STRING("My Home WiFi", c.value.c_str());
+
+  Command single = parseCommand("reboot");
+  TEST_ASSERT_EQUAL_STRING("reboot", single.name.c_str());
+  TEST_ASSERT_EQUAL_STRING("", single.arg.c_str());
+}
+
+// ---------- Команда світла з телефона ----------
+
+void test_light_request_accepted() {
+  LightMode mode = LightMode::Off;
+  LightResult r = checkLightRequest("ebec802b31dfcad8", "medium", 5, "ebec802b31dfcad8", kAllModes, mode);
+  TEST_ASSERT_EQUAL(LightResult::Ok, r);
+  TEST_ASSERT_EQUAL(LightMode::Medium, mode);
+  TEST_ASSERT_EQUAL_STRING("ok", lightResultName(r));
+  TEST_ASSERT_EQUAL(200, lightResultHttpStatus(r));
+}
+
+void test_light_request_rejected() {
+  LightMode mode = LightMode::Off;
+  ModeMask offLow = maskOf(LightMode::Off) | maskOf(LightMode::Low);
+  TEST_ASSERT_EQUAL(LightResult::BadRequest, checkLightRequest("abc", "max", 5, "abc", kAllModes, mode));
+  TEST_ASSERT_EQUAL(LightResult::BadRequest, checkLightRequest("", "low", 5, "abc", kAllModes, mode));
+  TEST_ASSERT_EQUAL(LightResult::NoBooking, checkLightRequest("abc", "low", 0, "abc", kAllModes, mode));
+  TEST_ASSERT_EQUAL(LightResult::BadToken, checkLightRequest("xyz", "low", 5, "abc", kAllModes, mode));
+  TEST_ASSERT_EQUAL(LightResult::NotAllowed, checkLightRequest("abc", "high", 5, "abc", offLow, mode));
+  TEST_ASSERT_EQUAL(403, lightResultHttpStatus(LightResult::BadToken));
+  TEST_ASSERT_EQUAL_STRING("not-allowed", lightResultName(LightResult::NotAllowed));
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_light_mode_names_and_power);
+  RUN_TEST(test_highest_allowed_and_mask_text);
+  RUN_TEST(test_without_booking_only_off_allowed);
+  RUN_TEST(test_temperature_out_of_range_is_violation);
+  RUN_TEST(test_warning_limits_light_modes);
+  RUN_TEST(test_exhausted_light_limit_allows_only_off);
+  RUN_TEST(test_controller_without_server_keeps_light_off);
+  RUN_TEST(test_controller_accepts_allowed_mode);
+  RUN_TEST(test_server_report_lowers_forbidden_mode);
+  RUN_TEST(test_local_light_accounting_switches_light_off);
+  RUN_TEST(test_long_gap_is_limited);
+  RUN_TEST(test_local_water_accounting_detects_violation);
+  RUN_TEST(test_server_report_replaces_local_estimate);
+  RUN_TEST(test_booking_end_turns_light_off);
+  RUN_TEST(test_indication_priority);
+  RUN_TEST(test_indication_colors_and_blinking);
+  RUN_TEST(test_median);
+  RUN_TEST(test_filter_removes_outlier);
+  RUN_TEST(test_adc_to_temperature);
+  RUN_TEST(test_adc_to_illuminance_and_water);
+  RUN_TEST(test_apply_settings);
+  RUN_TEST(test_reject_invalid_settings);
+  RUN_TEST(test_ready_for_server);
+  RUN_TEST(test_parse_console_command);
+  RUN_TEST(test_light_request_accepted);
+  RUN_TEST(test_light_request_rejected);
+  return UNITY_END();
+}
+
+Файл server/test/https-server.test.js
+'use strict';
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const https = require('node:https');
+const { X509Certificate } = require('node:crypto');
+const { createServer } = require('../src/https-server');
+const { makeCert, buildSubjectAltName, buildCertHeader } = require('../src/make-cert');
+const { execFileSync } = require('node:child_process');
+
+const hasOpenssl = (() => {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+// Простий обробник замість застосунку Express
+const handler = (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify({ status: 'ok' }));
+};
+
+const listen = (server) => new Promise((resolve) => {
+  server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+});
+
+const get = (port, options) => new Promise((resolve, reject) => {
+  const req = https.get({ host: '127.0.0.1', port, path: '/api/health', ...options }, (res) => {
+    let body = '';
+    res.on('data', (chunk) => { body += chunk; });
+    res.on('end', () => resolve({ status: res.statusCode, body }));
+  });
+  req.on('error', reject);
+});
+
+describe('імена в сертифікаті', () => {
+  it('кожна адреса записується як IP і як DNS-ім\'я', () => {
+    const value = buildSubjectAltName(['192.168.0.10']);
+    assert.equal(value, 'DNS:host.wokwi.internal,DNS:localhost,IP:127.0.0.1,IP:192.168.0.10,DNS:192.168.0.10');
+  });
+
+  it('без адрес залишаються ім\'я комп\'ютера в симуляторі Wokwi, localhost і 127.0.0.1', () => {
+    assert.equal(buildSubjectAltName([]), 'DNS:host.wokwi.internal,DNS:localhost,IP:127.0.0.1');
+  });
+
+  it('сертифікат для мікропрограми записується як рядок C++ з переходами на новий рядок', () => {
+    const header = buildCertHeader('-----BEGIN CERTIFICATE-----\r\nMIIB\r\n-----END CERTIFICATE-----\r\n');
+    assert.match(header, /const char kDefaultServerCert\[\] =/);
+    assert.match(header, /"-----BEGIN CERTIFICATE-----\\n"\n {4}"MIIB\\n"\n {4}"-----END CERTIFICATE-----\\n";/);
+  });
+});
+
+describe('вибір протоколу сервера', () => {
+  it('без файлів сертифіката сервер працює за HTTP', () => {
+    const { protocol } = createServer(handler, {
+      tlsKeyFile: path.join(os.tmpdir(), 'no-such.key'),
+      tlsCertFile: path.join(os.tmpdir(), 'no-such.crt'),
+    });
+    assert.equal(protocol, 'http');
+  });
+});
+
+describe('HTTPS з самопідписаним сертифікатом', { skip: !hasOpenssl && 'openssl не встановлено' }, () => {
+  const outDir = path.join(os.tmpdir(), `habicore-cert-${process.pid}`);
+  let files;
+  let server;
+  let port;
+  let ca;
+
+  before(async () => {
+    files = makeCert({ addresses: ['192.168.0.10'], outDir, openssl: 'openssl' });
+    ca = fs.readFileSync(files.certFile);
+    const created = createServer(handler, { tlsKeyFile: files.keyFile, tlsCertFile: files.certFile });
+    assert.equal(created.protocol, 'https');
+    server = created.server;
+    port = await listen(server);
+  });
+
+  after(() => {
+    server.close();
+    fs.rmSync(outDir, { recursive: true, force: true });
+  });
+
+  it('сертифікат містить ім\'я для симулятора та адресу комп\'ютера як IP і як DNS-ім\'я', () => {
+    const names = new X509Certificate(ca).subjectAltName;
+    assert.match(names, /DNS:host\.wokwi\.internal/);
+    assert.match(names, /IP Address:192\.168\.0\.10/);
+    assert.match(names, /DNS:192\.168\.0\.10/);
+  });
+
+  it('клієнт, якому передано сертифікат сервера, отримує відповідь', async () => {
+    const res = await get(port, { ca });
+    assert.equal(res.status, 200);
+    assert.deepEqual(JSON.parse(res.body), { status: 'ok' });
+  });
+
+  it('клієнт без сертифіката сервера відхиляє з\'єднання', async () => {
+    await assert.rejects(get(port, {}), /self[- ]signed/i);
+  });
+});
+
+ДОДАТОК Е
+UML-діаграма прецедентів
+
+Рисунок Е.1 - UML-діаграма прецедентів IoT-клієнта (рисунок виконано самостійно)
+ДОДАТОК Ж
+UML-діаграма діяльності
+
+
+Рисунок Ж.1 - UML-діаграма діяльності IoT-клієнта (рисунок виконано самостійно)
