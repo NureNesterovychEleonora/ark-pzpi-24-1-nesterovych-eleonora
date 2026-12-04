@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "author": "Нестерович Елеонора",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-rgb-led",
+      "id": "rgb",
+      "top": -110,
+      "left": 180,
+      "attrs": {
+        "common": "cathode"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "light",
+      "top": -110,
+      "left": 260,
+      "attrs": {
+        "color": "white"
+      }
+    },
+    {
+      "type": "wokwi-ntc-temperature-sensor",
+      "id": "ntc",
+      "top": -40,
+      "left": -330,
+      "attrs": {
+        "temperature": "22",
+        "beta": "3950"
+      }
+    },
+    {
+      "type": "wokwi-photoresistor-sensor",
+      "id": "ldr",
+      "top": 80,
+      "left": -330,
+      "attrs": {
+        "lux": "300"
+      }
+    },
+    {
+      "type": "wokwi-slide-potentiometer",
+      "id": "water",
+      "top": 260,
+      "left": -330,
+      "attrs": {
+        "travelLength": "30",
+        "value": "970"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "rgb:R",
+      "esp:25",
+      "red",
+      []
+    ],
+    [
+      "rgb:G",
+      "esp:26",
+      "green",
+      []
+    ],
+    [
+      "rgb:B",
+      "esp:27",
+      "blue",
+      []
+    ],
+    [
+      "rgb:COM",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "light:A",
+      "esp:32",
+      "orange",
+      []
+    ],
+    [
+      "light:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "ntc:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "ntc:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "ntc:OUT",
+      "esp:34",
+      "yellow",
+      []
+    ],
+    [
+      "ldr:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "ldr:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "ldr:AO",
+      "esp:35",
+      "yellow",
+      []
+    ],
+    [
+      "water:VCC",
+      "esp:3V3",
+      "red",
+      []
+    ],
+    [
+      "water:GND",
+      "esp:GND.2",
+      "black",
+      []
+    ],
+    [
+      "water:SIG",
+      "esp:VP",
+      "yellow",
+      []
+    ]
+  ],
+  "serialMonitor": {
+    "display": "terminal",
+    "convertEol": true,
+    "newline": "lf"
+  },
+  "dependencies": {}
+}
