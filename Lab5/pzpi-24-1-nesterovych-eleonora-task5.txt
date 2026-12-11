@@ -1,1 +1,1226 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+КАФЕДРА ПРОГРАМНОЇ ІНЖЕНЕРІЇ
 
+
+
+
+
+
+ЗВІТ З ЛАБОРАТОРНОЇ РОБОТИ №5
+Дисципліна: Аналіз та рефакторинг коду програмного забезпечення
+Тема: Розгортання програмної системи та демонстрація її роботи
+
+
+
+
+
+Звіт склала:
+ст. гр. ПЗПІ-24-1
+Нестерович Елеонора Романівна	Перевірив:
+асистент кафедри ПІ, доктор філософії
+Дашенков Д. С.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Харків - 2026
+1. Мета роботи
+Навчитися розгортати програмну систему, перевіряти її функціональність і виконувати налаштування компонентів, а також демонструвати та документувати роботу системи.
+
+2. Завдання
+Для програмної системи «Програмна система для керування ресурсами навчального житлового модуля» (HabiCore) виконати такі завдання:
+    • розгорнути програмну систему за допомогою засобів розгортання та налаштувати середовище її роботи (сервер, база даних, мережеві параметри);
+    • перевірити стабільність і коректність роботи компонентів: серверної частини, бази даних, API та IoT-клієнта;
+    • виконати налаштування параметрів серверної частини, IoT-клієнта та мережевих протоколів;
+    • продемонструвати функціональність, описану в розділі 2.2 документа Vision & Scope: бізнес-логіку, функції адміністрування, налаштування IoT-клієнта та взаємодію IoT-клієнта із сервером;
+    • оформити звіт, завантажити його у форматі PDF на платформу dl.nure.ua, а текстову версію звіту та код - у репозиторій GitHub.
+
+3. Опис виконаної роботи
+Роботу виконано відповідно до документа Vision & Scope [1] з використанням серверної частини, розробленої в лабораторних роботах №2 і №3, та IoT-клієнта з лабораторної роботи №4. У роботі підготовлено засоби розгортання серверної частини (додаток А), налаштовано взаємодію компонентів і виконано перевірку роботи системи загалом. Репозиторій проєкту розміщено на платформі GitHub: https://github.com/NureNesterovychEleonora/arkpz-pzpi-24-1-nesterovych-eleonora.
+
+3.1 Склад програмної системи та взаємодія компонентів
+Розгорнута програмна система складається з двох компонентів:
+    • серверна частина (каталог server, додатки Б і В): Web API у стилі REST, бізнес-логіка бронювань і ресурсів, функції адміністрування, потокова та пакетна обробка вимірювань, модуль пояснень перевищень за допомогою LLM і база даних SQLite; специфікація API у форматі OpenAPI доступна через Swagger UI;
+    • IoT-клієнт (каталог iot-client, додаток Г): мікропрограма пристрою кімнати ESP32, що виконується в симуляторі Wokwi; пристрій обмінюється даними із сервером і приймає команди світла через локальний HTTP-інтерфейс.
+Серверна частина є єдиною точкою доступу до даних: пристрій кімнати надсилає їй вимірювання через HTTPS, а запити користувачів (бронювання, поселення, адміністрування) виконуються через Web API. Під час демонстрації запити до API виконуються у Swagger UI [6], вбудованому в серверну частину. Команда світла з телефона мешканця надсилається безпосередньо пристрою кімнати через локальну мережу Wi-Fi; під час демонстрації такі запити виконуються з комп’ютера командою Invoke-RestMethod у PowerShell [4]. Пристрій сам перевіряє токен світлової сесії, виданий сервером під час поселення, і дозволеність режиму, тому звертатися до сервера для перевірки команди не потрібно. Розміщення компонентів на обладнанні показано на UML-діаграмі розгортання [7] (рисунок Д.1, додаток Д), взаємодію компонентів - на схемі (рисунок Е.1, додаток Е). Мережеві адреси компонентів наведено в таблиці 1.
+
+Таблиця 1 - Мережеві адреси та протоколи взаємодії компонентів
+Звідки	Адреса	Призначення
+Веббраузер	https://localhost:3000/api-docs	Swagger UI: виконання запитів до Web API
+ESP32 у Wokwi	https://host.wokwi.internal:3000	надсилання вимірювань, отримання лімітів і дозволених режимів світла
+PowerShell (Invoke-RestMethod)	http://localhost:8180	локальний HTTP-інтерфейс пристрою: стан кімнати і команди світла (перенаправлення Wokwi на порт 80 ESP32)
+Серверна частина	https://generativelanguage.googleapis.com	пояснення перевищень моделлю Google Gemini
+
+3.2 Вибір технологій розгортання
+Для розгортання обрано Docker Compose [2, 3]. Серверна частина працює в одному контейнері: Node.js-сервер сам забезпечує HTTPS і обробляє запити до API, тому окремий вебсервер чи зворотний проксі не потрібні - система працює на одному комп’ютері й обслуговує невелику кількість користувачів. Контейнер робить запуск однаковим на будь-якому комп’ютері з Docker: версія Node.js і залежності зафіксовані в образі, а розгортання виконується однією командою. Для зберігання даних використовується вбудована СУБД SQLite: база даних - це один файл, який не потребує окремого сервера БД і зберігається в іменованому томі Docker, тому дані не втрачаються під час перезапуску чи перезбирання контейнера. Контейнер перезапускається автоматично.
+Образ будується на основі офіційного образу node:24 (додаток А). Спочатку в образ копіюються лише файли package.json і package-lock.json і встановлюються залежності без засобів розробки, потім копіюється вихідний код. Завдяки такому порядку Docker повторно використовує шар із залежностями, якщо змінився лише код. Образ node:24 містить компілятор і Python, потрібні для збирання модуля sqlite3, якщо готовий двійковий файл для платформи недоступний. Файл .dockerignore виключає з контексту збирання модулі node_modules, базу даних, сертифікати, файл секретів і код IoT-клієнта, які не входять до образу.
+Обмін із сервером захищено протоколом TLS. Сертифікат сервера самопідписаний, оскільки система працює в локальній мережі без доменного імені; мікропрограма пристрою зберігає цей сертифікат у пам’яті й перевіряє за ним сервер. Локальний інтерфейс пристрою працює за протоколом HTTP у мережі Wi-Fi кімнати, а захист команд світла забезпечує токен світлової сесії.
+
+3.3 Налаштування середовища
+Секрети (ключ підпису JWT-токенів JWT_SECRET, ключ Gemini API GEMINI_API_KEY, електронна пошта й пароль першого адміністратора ADMIN_EMAIL і ADMIN_PASSWORD) задаються у файлі server/.env, який не зберігається в репозиторії і не потрапляє в образ: Docker Compose передає його контейнеру як змінні оточення (параметр env_file). Системні параметри (тривалість бронювання, вікно поселення, ліміти за замовчуванням, поріг попередження, обмеження кількості звернень до LLM, час нічного завдання) задаються у файлі server/settings.json, який підключається до контейнера як файл комп’ютера. Адміністратор змінює параметри без перезбирання образу, а сервер застосовує зміни без перезапуску: стежить за файлом або перечитує його за запитом POST /api/admin/settings/reload. Розміщення даних контейнера наведено в таблиці 2.
+
+Таблиця 2 - Дані та файли контейнера habicore
+Шлях у контейнері	Джерело	Призначення
+/app/src	образ	код серверної частини
+/app/data	іменований том habicore-data	файл БД habicore.sqlite, фото сервісних заявок (uploads)
+/app/data/certs	каталог server/data/certs комп’ютера (лише читання)	ключ і сертифікат HTTPS
+/app/settings.json	файл server/settings.json комп’ютера	системні параметри
+змінні оточення	файл server/.env	JWT_SECRET, GEMINI_API_KEY, ADMIN_EMAIL, ADMIN_PASSWORD
+
+Мережеві параметри: контейнер публікує порт 3000 на комп’ютері, тому сервер доступний з браузера як localhost:3000, а з симулятора Wokwi - за іменем host.wokwi.internal, яке мережевий шлюз симулятора перенаправляє на комп’ютер [5]. Порт 80 симульованого пристрою перенаправлено на порт 8180 комп’ютера (файл wokwi.toml), тому локальний HTTP-інтерфейс пристрою доступний як localhost:8180.
+
+3.4 Процес розгортання
+Розгортання виконується в такій послідовності:
+    • створення сертифіката командою npm run cert у каталозі server: створюються ключ і сертифікат з іменами host.wokwi.internal, localhost та IPv4-адресами комп’ютера, а сертифікат записується в мікропрограму (файл src/server_cert.h);
+    • створення файлу server/.env із секретами;
+    • збирання образу та запуск контейнера командою docker compose up -d --build;
+    • перевірка стану командами docker compose ps і docker compose logs: сервер повідомляє адреси API і документації та модель LLM; ендпоінт /api/health повертає {"status":"ok"};
+    • під час першого запуску сервер створює таблиці БД та початкові дані: обліковий запис адміністратора, обліковий запис мешканця і дві кімнати з ключами пристроїв і QR-токенами;
+    • завантаження підготовлених тестових вимірювань для кімнати 2 командою docker compose exec habicore node src/demo-data.js;
+    • збирання мікропрограми (pio run) і запуск симулятора Wokwi.
+Код серверної частини для розгортання не змінювався: параметри, що залежать від середовища (порт, шлях до БД, файли сертифіката, секрети), уже задаються змінними оточення та файлом settings.json. Для керування контейнером використовуються команди docker compose stop, docker compose start, а для оновлення після зміни коду - docker compose up -d --build. Запущений контейнер і журнал серверної частини показано на рисунку 1.
+
+Рисунок 1 - Запущений контейнер і журнал серверної частини
+
+3.5 Налаштування IoT-клієнта та його взаємодія із сервером
+Заводські налаштування мікропрограми (мережа Wokwi-GUEST, адреса сервера https://host.wokwi.internal:3000, ключ пристрою кімнати 1, інтервал вимірювань 10 с) відповідають розгорнутій системі, тому пристрій починає обмін із контейнером одразу після запуску симуляції. Налаштування виконуються через консоль послідовного порту (додаток Г): set ssid і set pass - мережа Wi-Fi, set server - адреса сервера, set key - ключ пристрою, set interval - інтервал вимірювань, cert - сертифікат сервера, show і status - перегляд налаштувань і стану, send - надсилання вимірювання без очікування, reboot - перезавантаження, factory-reset - відновлення заводських налаштувань. Значення перевіряються перед збереженням в енергонезалежній пам’яті. Після команди reboot пристрій перезапускається, завантажує збережені налаштування й відновлює обмін із сервером; після factory-reset знову діють заводські значення.
+Пристрій надсилає вимірювання запитом POST /api/measurements із заголовком X-Device-Key. Сервер зберігає вимірювання в архіві, враховує витрату води та світла активного бронювання, виявляє перевищення лімітів і повертає пристрою ліміти, номер активного бронювання, використання лімітів, стан кімнати й дозволені режими світла (додаток Б). За відповіддю пристрій обмежує режим світла і змінює RGB-індикацію; без зв’язку з сервером він продовжує контроль за останніми отриманими лімітами. Обмін пристрою з розгорнутим сервером показано на рисунку 2.
+
+3.6 Керування світлом через локальний інтерфейс пристрою
+Телефон мешканця керує світлом через локальний HTTP-інтерфейс пристрою (додаток Г): запит GET /status повертає стан кімнати, номер активного бронювання, поточний і дозволені режими світла, а запит POST /light з тілом {"token": "<токен>", "mode": "medium"} змінює режим. Токен світлової сесії мешканець отримує у відповіді сервера на поселення (поле lightToken). Пристрій обчислює очікуваний токен так само, як сервер, тому перевіряє команду без звернення до сервера, і повертає код результату: ok - режим змінено, bad-token - неправильний токен, not-allowed - режим заборонений лімітом світла, no-booking - немає активного бронювання, bad-request - неправильний формат запиту. Під час демонстрації запити до пристрою виконуються з комп’ютера командою Invoke-RestMethod у PowerShell за адресою http://localhost:8180. Результат команди світла показано на рисунку 3.
+
+Рисунок 2 - IoT-клієнт у симуляторі Wokwi під час обміну з розгорнутою системою
+
+3.7 Демонстрація функціональності
+Функціональність, описану в розділі 2.2 документа Vision & Scope, продемонстровано за сценарієм від реєстрації та бронювання до перевищення ліміту, сервісної заявки й виселення. Запити до Web API виконувалися у Swagger UI з JWT-токеном мешканця або адміністратора (кнопка Authorize), команди світла - запитами до локального інтерфейсу пристрою, зміна показників датчиків - повзунками в симуляторі Wokwi. Перевірені бізнес-процеси та функції адміністрування наведено в таблиці 3; фрагменти коду бізнес-логіки - у додатку Б, функцій адміністрування - у додатку В.
+
+Рисунок 3 - Команда світла з токеном світлової сесії
+
+Таблиця 3 - Результати перевірки функціональності
+Функція	Перевірка	Результат
+MF-11	реєстрація (POST /api/auth/register) і вхід; блокування користувача адміністратором (PUT /api/users/{id}) і відмова у вході (403); зміна ролі; записи в журналі дій (GET /api/action-logs)	виконано
+MF-1	бронювання кімнати за день (GET /api/rooms/{id}/bookings); створення бронювання; повторне бронювання того самого часу відхилено (409); скасування до початку	виконано
+MF-5	зміна лімітів кімнати адміністратором (PUT /api/rooms/{id}); нові ліміти пристрій отримує у відповіді на вимірювання	виконано
+MF-2	поселення з QR-токеном кімнати й оглядом, отримання токена світлової сесії; QR-токен іншої кімнати відхилено (400); виселення з оглядом	виконано
+MF-8	зміна режиму світла запитом POST /light з токеном світлової сесії; неправильний токен і заборонений режим відхилено пристроєм; після виселення старий токен не діє	виконано
+MF-3, MF-7	надсилання вимірювань пристроєм через HTTPS, архів (GET /api/measurements), локальний контроль лімітів, RGB-індикація, налаштування через консоль, перезавантаження й відновлення заводських налаштувань	виконано
+MF-6	поточні значення й використання лімітів (GET /api/rooms/{id}/resources), історія за 24 години (GET /api/rooms/{id}/history), агрегати, перелік перевищень	виконано
+MF-10	пояснення перевищення від Gemini (explanationSource: llm); без ключа API - шаблонне пояснення	виконано
+MF-4	розрахунок агрегатів за даними кімнати 2 (POST /api/daily-aggregates/calculate); дорахунок пропущених дат нічним завданням під час запуску сервера; записи в журналі	виконано
+MF-9	створення заявки мешканцем, завантаження фото; зміна статусу і коментар адміністратора; недопустимий перехід статусу відхилено (409)	виконано
+адміністрування	моніторинг (GET /api/admin/stats), перегляд і перечитування системних параметрів (GET /api/admin/settings, POST /api/admin/settings/reload)	виконано
+
+3.8 Тестування та стабільність
+Набір автоматичних тестів серверної частини (засіб node:test, 222 тести) і модульних тестів IoT-клієнта (Unity, 26 тестів) виконано після підготовки засобів розгортання; усі тести пройдено. Результат виконання тестів серверної частини наведено на рисунку 4.
+Стабільність перевірено зупинкою та запуском контейнера (docker compose stop, docker compose start): під час зупинки пристрій продовжує вимірювання й локальний контроль лімітів і виводить у консоль причину помилки зв’язку, після запуску обмін відновлюється автоматично, а бронювання, вимірювання, заявки та фото зберігаються в томі даних. Дані також зберігаються після перезбирання образу.
+
+Рисунок 4 - Результат виконання тестів серверної частини (npm test)
+
+4. Висновки
+У ході роботи серверну частину програмної системи HabiCore розгорнуто за допомогою Docker Compose в одному контейнері з HTTPS; база даних SQLite і фото заявок зберігаються в іменованому томі, секрети передаються через файл змінних оточення, а системні параметри змінюються без перезбирання образу. Налаштовано мережеву взаємодію сервера з IoT-клієнтом у симуляторі Wokwi і доступ до локального інтерфейсу пристрою для команд світла з токеном світлової сесії. Продемонстровано бізнес-логіку (бронювання, поселення, облік ресурсів, перевищення з поясненнями, сервісні заявки), функції адміністрування та налаштування IoT-клієнта і його взаємодію із сервером. Автоматичні тести та перевірка із зупинкою контейнера підтвердили коректність роботи компонентів, стійкість пристрою до втрати зв’язку і збереження даних між перезапусками. Побудовано UML-діаграму розгортання та схему взаємодії компонентів системи.
+
+5. Перелік джерел посилання
+1. Nesterovych E. Vision and Scope Document for HabiCore: Software System for Resource Management of a Training Habitat Module. Version 1.0. Kharkiv: KhNURE, 2026. 30.10.2026.
+2. Docker. Dockerfile reference. URL: https://docs.docker.com/reference/dockerfile/ (дата звернення: 10.12.2026).
+3. Docker. Compose file reference. URL: https://docs.docker.com/reference/compose-file/ (дата звернення: 10.12.2026).
+4. Microsoft. Invoke-RestMethod (Microsoft.PowerShell.Utility). URL: https://learn.microsoft.com/powershell/module/microsoft.powershell.utility/invoke-restmethod (дата звернення: 10.12.2026).
+5. Wokwi. ESP32 WiFi Networking; Wokwi for VS Code. URL: https://docs.wokwi.com/guides/esp32-wifi (дата звернення: 10.12.2026).
+6. Swagger. Swagger UI. URL: https://swagger.io/tools/swagger-ui/ (дата звернення: 10.12.2026).
+7. Object Management Group. Unified Modeling Language Specification. Version 2.5.1. URL: https://www.omg.org/spec/UML/2.5.1 (дата звернення: 10.12.2026).
+ДОДАТОК А
+Файли розгортання
+
+Файл Dockerfile
+
+FROM node:24
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY server/package.json server/package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY server/settings.json ./
+COPY server/src ./src
+
+EXPOSE 3000
+CMD ["node", "src/server.js"]
+
+Файл docker-compose.yml
+
+services:
+  habicore:
+    build: .
+    image: habicore:1.0
+    container_name: habicore
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: ./server/.env
+        required: false
+    volumes:
+      - habicore-data:/app/data
+      - ./server/data/certs:/app/data/certs:ro
+      - ./server/settings.json:/app/settings.json
+    restart: unless-stopped
+
+volumes:
+  habicore-data:
+
+Файл .dockerignore
+
+**/node_modules
+**/.env
+server/data
+server/coverage
+iot-client
+ДОДАТОК Б
+Бізнес-логіка серверної частини
+
+Файл server/src/services/booking-rules.js
+
+'use strict';
+
+const { createHmac } = require('node:crypto');
+const { HttpError } = require('../middleware/errors');
+
+// Правила бронювання. Функції не звертаються до БД: отримують дані
+// та поточний час і або нічого не повертають, або кидають HttpError.
+
+const MS_IN_MINUTE = 60 * 1000;
+const MS_IN_HOUR = 60 * MS_IN_MINUTE;
+const LIGHT_TOKEN_LENGTH = 16;
+
+// Перевірка часу бронювання: кінець після початку, тривалість у межах
+// від minBookingHours до maxBookingHours, початок не в минулому
+// (для нового бронювання або при зміні часу початку)
+function checkBookingTimes({ start, end, now, config, isStartChanged }) {
+  if (end <= start) {
+    throw new HttpError(400, 'endTime must be later than startTime');
+  }
+  const minHours = config.minBookingHours || 0;
+  if (end - start < minHours * MS_IN_HOUR) {
+    throw new HttpError(400, `Booking duration must be at least ${minHours} hour(s)`);
+  }
+  if (end - start > config.maxBookingHours * MS_IN_HOUR) {
+    throw new HttpError(400, `Booking duration must not exceed ${config.maxBookingHours} hours`);
+  }
+  if (isStartChanged && start <= now) {
+    throw new HttpError(400, 'startTime must be in the future');
+  }
+}
+
+// Мешканець може мати не більше maxActiveBookingsPerUser поточних і майбутніх бронювань
+function checkActiveBookingsLimit(activeCount, config) {
+  if (activeCount >= config.maxActiveBookingsPerUser) {
+    throw new HttpError(
+      409,
+      `A user can have no more than ${config.maxActiveBookingsPerUser} active and future bookings`,
+    );
+  }
+}
+
+// Вікно поселення: від checkInBeforeMinutes до початку
+// до checkInAfterMinutes після початку (але не пізніше кінця бронювання)
+function checkInWindow(booking, config) {
+  const start = new Date(booking.startTime).getTime();
+  const end = new Date(booking.endTime).getTime();
+
+  return {
+    opensAt: new Date(start - config.checkInBeforeMinutes * MS_IN_MINUTE),
+    closesAt: new Date(Math.min(start + config.checkInAfterMinutes * MS_IN_MINUTE, end)),
+  };
+}
+
+function checkCanCheckIn({ booking, room, qrToken, now, config }) {
+  if (booking.status !== 'created') {
+    throw new HttpError(409, 'Only bookings with status "created" can be checked in');
+  }
+  if (!qrToken || qrToken !== room.qrToken) {
+    throw new HttpError(400, 'QR code does not belong to the booked room');
+  }
+
+  const { opensAt, closesAt } = checkInWindow(booking, config);
+  if (now < opensAt || now > closesAt) {
+    throw new HttpError(
+      409,
+      `Check-in is allowed from ${opensAt.toISOString()} to ${closesAt.toISOString()}`,
+    );
+  }
+}
+
+function checkCanCheckOut(booking) {
+  if (booking.status !== 'active') {
+    throw new HttpError(409, 'Only active bookings can be checked out');
+  }
+}
+
+// Бронювання, на яке не поселилися вчасно, скасовується автоматично
+function isNoShow(booking, now, config) {
+  const { closesAt } = checkInWindow(booking, config);
+  return booking.status === 'created' && now > closesAt;
+}
+
+// Активне бронювання автоматично завершується в момент закінчення
+function isExpired(booking, now) {
+  return booking.status === 'active' && now >= new Date(booking.endTime);
+}
+
+// Токен світлової сесії для керування світлом. Видається мешканцю під час поселення.
+// Пристрій знає свій ключ і номер активного бронювання (з відповіді сервера),
+// тому сам обчислює такий самий токен і перевіряє команду світла без звернення до сервера.
+// Токен дійсний, лише поки це бронювання активне в кімнаті.
+function lightSessionToken(deviceKey, bookingId) {
+  return createHmac('sha256', String(deviceKey))
+    .update(`light-session:${bookingId}`)
+    .digest('hex')
+    .slice(0, LIGHT_TOKEN_LENGTH);
+}
+
+module.exports = {
+  checkBookingTimes,
+  lightSessionToken,
+  checkActiveBookingsLimit,
+  checkInWindow,
+  checkCanCheckIn,
+  checkCanCheckOut,
+  isNoShow,
+  isExpired,
+};
+
+Файл server/src/routes/bookings.js
+
+'use strict';
+
+const { Op } = require('sequelize');
+const { buildCrud } = require('../crud');
+const { HttpError, asyncHandler } = require('../middleware/errors');
+const { parseDate, requireInteger, Mutex } = require('../utils');
+const rules = require('../services/booking-rules');
+
+const BUSY_STATUSES = ['created', 'active'];
+
+module.exports = ({ models, config, auth, log }) => {
+  const { Booking, Room, Inspection } = models;
+  const { sequelize } = Booking;
+
+  // Мьютекс не дає двом запитам одночасно забронювати одну кімнату
+  const lock = new Mutex();
+
+  const isAdmin = (req) => req.user.role === 'admin';
+
+  // Перевіряє відсутність перетину з іншими бронюваннями кімнати
+  const checkOverlap = async (roomId, start, end, status, selfId) => {
+    // Скасовані та завершені бронювання кімнату не займають
+    if (!BUSY_STATUSES.includes(status)) {
+      return;
+    }
+
+    const where = {
+      roomId,
+      status: { [Op.in]: BUSY_STATUSES },
+      startTime: { [Op.lt]: end },
+      endTime: { [Op.gt]: start },
+    };
+    if (selfId) {
+      where.id = { [Op.ne]: selfId };
+    }
+
+    const overlapping = await Booking.findOne({ where });
+    if (overlapping) {
+      throw new HttpError(409, 'The room is already booked for this time');
+    }
+  };
+
+  // Скільки поточних і майбутніх бронювань уже має користувач
+  const countActiveBookings = (userId, now) => Booking.count({
+    where: { userId, status: { [Op.in]: BUSY_STATUSES }, endTime: { [Op.gt]: now } },
+  });
+
+  // Обмеження для звичайного мешканця при зміні свого бронювання
+  const checkResidentCanChange = (item, data) => {
+    if (item.status !== 'created') {
+      throw new HttpError(409, 'Only bookings with status "created" can be changed');
+    }
+
+    const triesToChangeRoom = data.roomId !== undefined;
+    const triesToSetOtherStatus = data.status && data.status !== 'cancelled';
+    if (triesToChangeRoom || triesToSetOtherStatus) {
+      throw new HttpError(403, 'Forbidden');
+    }
+
+    if (data.status === 'cancelled' && item.startTime <= new Date()) {
+      throw new HttpError(409, 'A booking can be cancelled only before it starts');
+    }
+  };
+
+  const prepare = async (req, data, item) => {
+    const now = new Date();
+
+    if (item && !isAdmin(req)) {
+      checkResidentCanChange(item, data);
+    }
+
+    if (!item) {
+      // Адміністратор може створити бронювання від імені іншого користувача
+      const forOtherUser = isAdmin(req) && req.body.userId !== undefined;
+      data.userId = forOtherUser ? requireInteger(req.body.userId, 'userId') : req.user.id;
+      data.status = 'created';
+
+      if (!isAdmin(req)) {
+        rules.checkActiveBookingsLimit(await countActiveBookings(req.user.id, now), config);
+      }
+    }
+
+    // Значення, яких немає в запиті, беремо зі збереженого бронювання
+    const roomId = requireInteger(
+      data.roomId !== undefined ? data.roomId : (item && item.roomId),
+      'roomId',
+    );
+    const start = parseDate(
+      data.startTime !== undefined ? data.startTime : (item && item.startTime),
+      'startTime',
+    );
+    const end = parseDate(
+      data.endTime !== undefined ? data.endTime : (item && item.endTime),
+      'endTime',
+    );
+    const status = data.status || (item && item.status);
+
+    rules.checkBookingTimes({
+      start, end, now, config, isStartChanged: !item || data.startTime !== undefined,
+    });
+    await checkOverlap(roomId, start, end, status, item && item.id);
+
+    // Записуємо вже перевірені та приведені значення
+    if (data.roomId !== undefined) {
+      data.roomId = roomId;
+    }
+    if (data.startTime !== undefined) {
+      data.startTime = start;
+    }
+    if (data.endTime !== undefined) {
+      data.endTime = end;
+    }
+    return data;
+  };
+
+  // Дозволяє фільтрувати бронювання, що перетинаються з проміжком from..to
+  const extraWhere = (req) => {
+    const where = {};
+    if (req.query.from) {
+      where.endTime = { [Op.gt]: parseDate(req.query.from, 'from') };
+    }
+    if (req.query.to) {
+      where.startTime = { [Op.lt]: parseDate(req.query.to, 'to') };
+    }
+    return where;
+  };
+
+  const router = buildCrud({
+    Model: Booking,
+    entity: 'Booking',
+    log,
+    lock,
+    createFields: ['roomId', 'startTime', 'endTime'],
+    updateFields: ['roomId', 'startTime', 'endTime', 'status', 'cancelReason'],
+    filterFields: ['roomId', 'userId', 'status'],
+    guards: {
+      list: [auth.authenticate],
+      get: [auth.authenticate],
+      create: [auth.authenticate],
+      update: [auth.authenticate],
+      remove: auth.adminOnly,
+    },
+    extraWhere,
+    // Мешканець бачить лише власні бронювання
+    scope: async (req) => (isAdmin(req) ? {} : { userId: req.user.id }),
+    prepare,
+  });
+
+  // ---------- Поселення та виселення ----------
+
+  const findOwnBooking = async (req) => {
+    const where = { id: req.params.id, ...(isAdmin(req) ? {} : { userId: req.user.id }) };
+    const booking = await Booking.findOne({ where });
+    if (!booking) {
+      throw new HttpError(404, 'Booking not found');
+    }
+    return booking;
+  };
+
+  // Статус бронювання та запис огляду змінюються в одній транзакції
+  const changeStatusWithInspection = (booking, status, inspection) => sequelize.transaction(
+    async (transaction) => {
+      await booking.update({ status }, { transaction });
+      const record = await Inspection.create({
+        bookingId: booking.id,
+        type: inspection.type,
+        state: inspection.state,
+        note: inspection.note,
+      }, { transaction });
+      return { booking, inspection: record };
+    },
+  );
+
+  // Поселення: клієнт надсилає QR-токен і огляд кімнати
+  router.post('/:id/check-in', auth.authenticate, asyncHandler(async (req, res) => {
+    const { qrToken, state, note } = req.body || {};
+
+    const result = await lock.run(async () => {
+      const booking = await findOwnBooking(req);
+      const room = await Room.findByPk(booking.roomId);
+      rules.checkCanCheckIn({ booking, room, qrToken, now: new Date(), config });
+
+      const otherActive = await Booking.findOne({
+        where: { roomId: room.id, status: 'active', id: { [Op.ne]: booking.id } },
+      });
+      if (otherActive) {
+        throw new HttpError(409, 'Another booking is active in this room');
+      }
+
+      const changed = await changeStatusWithInspection(booking, 'active', { type: 'checkin', state, note });
+      // Токен світлової сесії: Android-застосунок передає його пристрою разом із командою світла
+      return { ...changed, lightToken: rules.lightSessionToken(room.deviceKey, booking.id) };
+    });
+
+    await log(req, 'check_in', 'Booking', result.booking.id);
+    res.json(result);
+  }));
+
+  // Виселення: бронювання завершується, витрата ресурсів фіксується
+  router.post('/:id/check-out', auth.authenticate, asyncHandler(async (req, res) => {
+    const { state, note } = req.body || {};
+
+    const result = await lock.run(async () => {
+      const booking = await findOwnBooking(req);
+      rules.checkCanCheckOut(booking);
+      return changeStatusWithInspection(booking, 'completed', { type: 'checkout', state, note });
+    });
+
+    const details = `waterUsed: ${result.booking.waterUsed}; lightUsed: ${result.booking.lightUsed}`;
+    await log(req, 'check_out', 'Booking', result.booking.id, details);
+    res.json(result);
+  }));
+
+  return router;
+};
+
+Файл server/src/services/measurements.js
+
+'use strict';
+
+const { Op } = require('sequelize');
+const { HttpError } = require('../middleware/errors');
+const { parseDate, requireNumber, Mutex } = require('../utils');
+const resources = require('./resources');
+
+// Потокова обробка вимірювань: перевірка, збереження в архів,
+// облік витрати активного бронювання, виявлення перевищень.
+function createMeasurementService({ models, config, explainer }) {
+  const { Booking, Measurement, LimitViolation } = models;
+
+  // Вимірювання обробляються по черзі, щоб витрата бронювання не губилася
+  const lock = new Mutex();
+
+  const findActiveBooking = (roomId, at) => Booking.findOne({
+    where: {
+      roomId,
+      status: 'active',
+      startTime: { [Op.lte]: at },
+      endTime: { [Op.gte]: at },
+    },
+  });
+
+  // Попереднє вимірювання кімнати (потрібне для розрахунку витрати та переходів температури)
+  const findPrevious = (roomId, at) => Measurement.findOne({
+    where: { roomId, measuredAt: { [Op.lt]: at } },
+    order: [['measuredAt', 'DESC']],
+  });
+
+  const parseInput = (body) => {
+    const lightMode = body.lightMode === undefined ? 'off' : body.lightMode;
+    if (!resources.LIGHT_MODES.includes(lightMode)) {
+      throw new HttpError(400, `Field "lightMode" must be one of: ${resources.LIGHT_MODES.join(', ')}`);
+    }
+
+    return {
+      measuredAt: body.measuredAt ? parseDate(body.measuredAt, 'measuredAt') : new Date(),
+      waterLevel: requireNumber(body.waterLevel, 'waterLevel'),
+      illuminance: requireNumber(body.illuminance, 'illuminance'),
+      temperature: requireNumber(body.temperature, 'temperature'),
+      lightMode,
+    };
+  };
+
+  // Відповідь для пристрою: ліміти, стан індикації та дозволені режими світла
+  const describeRoomState = (room, booking, temperature) => {
+    const usage = booking ? { water: booking.waterUsed, light: booking.lightUsed } : null;
+    const warningRatio = config.limitWarningRatio;
+
+    return {
+      limits: {
+        waterLimit: room.waterLimit,
+        lightLimit: room.lightLimit,
+        tempMin: room.tempMin,
+        tempMax: room.tempMax,
+      },
+      activeBookingId: booking ? booking.id : null,
+      usage: booking ? resources.limitUsage(room, booking) : null,
+      state: resources.evaluateState({ room, usage, temperature, warningRatio }),
+      allowedLightModes: resources.allowedLightModes({ room, usage, warningRatio }),
+    };
+  };
+
+  async function processMeasurement(room, body) {
+    const input = parseInput(body || {});
+
+    const result = await lock.run(async () => {
+      const booking = await findActiveBooking(room.id, input.measuredAt);
+      const prev = await findPrevious(room.id, input.measuredAt);
+
+      const measurement = await Measurement.create({
+        roomId: room.id,
+        bookingId: booking ? booking.id : null,
+        ...input,
+      });
+
+      // Витрата рахується лише між вимірюваннями одного бронювання
+      let usageBefore = null;
+      let usageAfter = null;
+      if (booking) {
+        const prevInBooking = prev && prev.bookingId === booking.id ? prev : null;
+        const delta = resources.usageBetween(prevInBooking, measurement, config);
+
+        usageBefore = { water: booking.waterUsed, light: booking.lightUsed };
+        usageAfter = {
+          water: resources.round(usageBefore.water + delta.water),
+          light: resources.round(usageBefore.light + delta.light),
+        };
+        await booking.update({ waterUsed: usageAfter.water, lightUsed: usageAfter.light });
+      }
+
+      const found = resources.detectViolations({
+        room, prev, curr: measurement, usageBefore, usageAfter,
+      });
+
+      const violations = [];
+      for (const violation of found) {
+        violations.push(await LimitViolation.create({
+          roomId: room.id,
+          bookingId: booking ? booking.id : null,
+          detectedAt: measurement.measuredAt,
+          ...violation,
+        }));
+      }
+
+      return { measurement, booking, violations };
+    });
+
+    // Подія вже збережена й видна в панелі, пояснення додається у фоні
+    for (const violation of result.violations) {
+      explainer.explain(violation.id).catch((err) => {
+        console.error(`Explanation for violation ${violation.id} failed: ${err.message}`);
+      });
+    }
+
+    // Поля вимірювання залишаються на верхньому рівні відповіді
+    return {
+      ...result.measurement.toJSON(),
+      violations: result.violations.map((v) => ({
+        id: v.id, resource: v.resource, limitValue: v.limitValue, actualValue: v.actualValue,
+      })),
+      ...describeRoomState(room, result.booking, input.temperature),
+    };
+  }
+
+  // Поточний стан ресурсів кімнати для ресурсної панелі та клієнтів
+  async function getRoomResources(room) {
+    const lastMeasurement = await Measurement.findOne({
+      where: { roomId: room.id },
+      order: [['measuredAt', 'DESC']],
+    });
+    const booking = await Booking.findOne({ where: { roomId: room.id, status: 'active' } });
+    const temperature = lastMeasurement ? lastMeasurement.temperature : null;
+
+    return {
+      roomId: room.id,
+      lastMeasurement,
+      ...describeRoomState(room, booking, temperature),
+    };
+  }
+
+  // Історія вимірювань кімнати за останні hours годин, зведена в проміжки
+  // по bucketMinutes хвилин (графік ресурсної панелі, за замовчуванням 24 години)
+  async function getRoomHistory(room, { hours, bucketMinutes, now = new Date() }) {
+    const to = now;
+    const from = new Date(now.getTime() - hours * 3600 * 1000);
+
+    const measurements = await Measurement.findAll({
+      attributes: ['measuredAt', 'waterLevel', 'illuminance', 'temperature', 'lightMode'],
+      where: { roomId: room.id, measuredAt: { [Op.gte]: from, [Op.lte]: to } },
+      order: [['measuredAt', 'ASC']],
+    });
+
+    return {
+      roomId: room.id,
+      from,
+      to,
+      bucketMinutes,
+      items: resources.bucketMeasurements(measurements, from.getTime(), bucketMinutes),
+    };
+  }
+
+  return { processMeasurement, getRoomResources, getRoomHistory };
+}
+
+module.exports = { createMeasurementService };
+ДОДАТОК В
+Функції адміністрування серверної частини
+
+Файл server/src/routes/users.js
+
+'use strict';
+
+const bcrypt = require('bcryptjs');
+const { buildCrud } = require('../crud');
+const { HttpError } = require('../middleware/errors');
+
+const MIN_PASSWORD_LENGTH = 6;
+
+// Адміністратор не може заблокувати себе, зняти з себе роль адміністратора
+// або видалити власний обліковий запис - інакше система залишиться без адміністратора
+function checkNotSelfLockout(req, item, data) {
+  if (item.id !== req.user.id) {
+    return;
+  }
+
+  const removesOwnAdminRole = data.role !== undefined && data.role !== 'admin';
+  const blocksSelf = data.isBlocked === true;
+  if (removesOwnAdminRole || blocksSelf) {
+    throw new HttpError(409, 'You cannot block yourself or remove your own admin role');
+  }
+}
+
+// Усі операції з користувачами доступні лише адміністратору
+module.exports = ({ models, auth, log }) => buildCrud({
+  Model: models.User,
+  entity: 'User',
+  log,
+  createFields: ['email', 'displayName', 'role', 'password'],
+  updateFields: ['displayName', 'role', 'isBlocked', 'password'],
+  logFields: ['displayName', 'role', 'isBlocked', 'passwordHash'],
+  filterFields: ['role'],
+  booleanFilters: ['isBlocked'],
+  guards: {
+    list: auth.adminOnly,
+    get: auth.adminOnly,
+    create: auth.adminOnly,
+    update: auth.adminOnly,
+    remove: auth.adminOnly,
+  },
+  prepare: async (req, data, item) => {
+    if (item) {
+      checkNotSelfLockout(req, item, data);
+    }
+
+    // Пароль обов'язковий при створенні, а при оновленні - лише якщо його передали
+    const isPasswordNeeded = data.password !== undefined || !item;
+
+    if (isPasswordNeeded) {
+      if (typeof data.password !== 'string' || data.password.length < MIN_PASSWORD_LENGTH) {
+        throw new HttpError(400, 'Password must be at least 6 characters long');
+      }
+      data.passwordHash = bcrypt.hashSync(data.password, 10);
+    }
+
+    delete data.password;
+    return data;
+  },
+  beforeRemove: async (req, item) => {
+    if (item.id === req.user.id) {
+      throw new HttpError(409, 'You cannot delete your own account');
+    }
+  },
+});
+
+Файл server/src/routes/admin.js
+
+'use strict';
+
+const { Router } = require('express');
+const { Op } = require('sequelize');
+const { asyncHandler } = require('../middleware/errors');
+
+const RECENT_VIOLATIONS = 5;
+
+// Параметри, які не можна показувати навіть адміністратору
+const SECRET_KEYS = ['jwtSecret', 'llmApiKey'];
+
+const BOOKING_STATUSES = ['created', 'active', 'completed', 'cancelled'];
+const REQUEST_STATUSES = ['new', 'in_progress', 'resolved'];
+const MS_IN_DAY = 24 * 3600 * 1000;
+
+module.exports = ({ models, config, auth, log, services }) => {
+  const router = Router();
+  const { User, Room, Booking, ServiceRequest, LimitViolation, Measurement, ActionLog } = models;
+
+  // Кількість записів моделі для кожного значення поля (наприклад, бронювання за статусами)
+  const countBy = async (Model, field, values) => {
+    const result = {};
+    for (const value of values) {
+      result[value] = await Model.count({ where: { [field]: value } });
+    }
+    return result;
+  };
+
+  const publicSettings = () => {
+    const settings = { ...config };
+    for (const key of SECRET_KEYS) {
+      delete settings[key];
+    }
+    return settings;
+  };
+
+  // Поточні системні параметри (задаються у файлі settings.json)
+  router.get('/settings', auth.adminOnly, (req, res) => {
+    res.json({ settings: publicSettings(), llmConfigured: Boolean(config.llmApiKey) });
+  });
+
+  // Застосування зміненого settings.json без перезапуску сервера.
+  // Некоректний файл відхиляється (400), поточні значення залишаються без змін.
+  router.post('/settings/reload', auth.adminOnly, asyncHandler(async (req, res) => {
+    const { changes } = services.settings.reload();
+
+    await log(req, 'reload_settings', 'Settings', null, changes || 'no changes');
+    res.json({ changes, settings: publicSettings() });
+  }));
+
+  // Моніторинг активності: лічильники користувачів, бронювань, заявок,
+  // останні перевищення лімітів і події за останню добу
+  router.get('/stats', auth.adminOnly, asyncHandler(async (req, res) => {
+    const since = new Date(Date.now() - MS_IN_DAY);
+    const last24h = { [Op.gte]: since };
+
+    res.json({
+      users: {
+        total: await User.count(),
+        ...(await countBy(User, 'role', ['resident', 'admin'])),
+        blocked: await User.count({ where: { isBlocked: true } }),
+      },
+      rooms: await Room.count(),
+      bookings: await countBy(Booking, 'status', BOOKING_STATUSES),
+      serviceRequests: await countBy(ServiceRequest, 'status', REQUEST_STATUSES),
+      recentViolations: await LimitViolation.findAll({
+        attributes: ['id', 'roomId', 'bookingId', 'resource', 'limitValue', 'actualValue', 'detectedAt'],
+        order: [['detectedAt', 'DESC'], ['id', 'DESC']],
+        limit: RECENT_VIOLATIONS,
+      }),
+      last24h: {
+        since,
+        violations: await LimitViolation.count({ where: { detectedAt: last24h } }),
+        measurements: await Measurement.count({ where: { measuredAt: last24h } }),
+        actions: await ActionLog.count({ where: { createdAt: last24h } }),
+      },
+    });
+  }));
+
+  return router;
+};
+ДОДАТОК Г
+IoT-клієнт: налаштування та взаємодія із сервером і телефоном
+
+Файл iot-client/lib/habicore_core/src/device_settings.cpp
+
+#include "device_settings.h"
+
+#include <cstdlib>
+
+namespace habicore {
+
+namespace {
+
+const int kDefaultIntervalSec = 10;
+const char kDefaultSsid[] = "Wokwi-GUEST";                         // відкрита мережа симулятора
+const char kDefaultServerUrl[] = "https://host.wokwi.internal:3000";  // комп'ютер, на якому працює симулятор
+const char kDefaultDeviceKey[] = "demo-device-key-room-1";
+const size_t kMaxSsidLength = 32;
+const size_t kMinPasswordLength = 8;
+const size_t kMaxPasswordLength = 63;
+const size_t kMaxUrlLength = 120;
+const size_t kMaxKeyLength = 64;
+const char kHttpsPrefix[] = "https://";
+
+bool startsWith(const std::string& text, const std::string& prefix) {
+  return text.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool parseInt(const std::string& text, int& value) {
+  if (text.empty() || text.size() > 6) {
+    return false;
+  }
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] < '0' || text[i] > '9') {
+      return false;
+    }
+  }
+  value = std::atoi(text.c_str());
+  return true;
+}
+
+}  // namespace
+
+DeviceSettings defaultSettings() {
+  DeviceSettings settings;
+  settings.ssid = kDefaultSsid;
+  settings.serverUrl = kDefaultServerUrl;
+  settings.deviceKey = kDefaultDeviceKey;
+  settings.intervalSec = kDefaultIntervalSec;
+  return settings;
+}
+
+std::string applySetting(DeviceSettings& settings, const std::string& key, const std::string& value) {
+  if (key == "ssid") {
+    if (value.empty() || value.size() > kMaxSsidLength) {
+      return "назва мережі має містити від 1 до 32 символів";
+    }
+    settings.ssid = value;
+  } else if (key == "pass") {
+    bool isOpenNetwork = value.empty();
+    if (!isOpenNetwork && (value.size() < kMinPasswordLength || value.size() > kMaxPasswordLength)) {
+      return "пароль має містити від 8 до 63 символів (або бути порожнім для відкритої мережі)";
+    }
+    settings.password = value;
+  } else if (key == "server") {
+    std::string url = value;
+    while (!url.empty() && url[url.size() - 1] == '/') {
+      url.erase(url.size() - 1);
+    }
+    if (!startsWith(url, kHttpsPrefix) || url.size() <= sizeof(kHttpsPrefix) - 1 || url.size() > kMaxUrlLength) {
+      return "адреса має починатися з https://, наприклад https://host.wokwi.internal:3000";
+    }
+    settings.serverUrl = url;
+  } else if (key == "key") {
+    if (value.empty() || value.size() > kMaxKeyLength || value.find(' ') != std::string::npos) {
+      return "ключ пристрою має містити від 1 до 64 символів без пробілів";
+    }
+    settings.deviceKey = value;
+  } else if (key == "interval") {
+    int seconds = 0;
+    if (!parseInt(value, seconds) || seconds < kMinIntervalSec || seconds > kMaxIntervalSec) {
+      return "інтервал має бути цілим числом від 5 до 300 секунд";
+    }
+    settings.intervalSec = seconds;
+  } else {
+    return "невідомий параметр (ssid, pass, server, key, interval)";
+  }
+  return "";
+}
+
+bool isReadyForServer(const DeviceSettings& settings, std::string& missing) {
+  if (settings.ssid.empty()) {
+    missing = "мережа Wi-Fi (set ssid)";
+  } else if (settings.serverUrl.empty()) {
+    missing = "адреса сервера (set server)";
+  } else if (settings.deviceKey.empty()) {
+    missing = "ключ пристрою (set key)";
+  } else if (settings.caCert.empty()) {
+    missing = "сертифікат сервера (cert)";
+  } else {
+    missing = "";
+    return true;
+  }
+  return false;
+}
+
+std::string measurementsUrl(const DeviceSettings& settings) {
+  return settings.serverUrl + "/api/measurements";
+}
+
+bool isPemCertificate(const std::string& text) {
+  return text.find("-----BEGIN CERTIFICATE-----") != std::string::npos
+      && text.find("-----END CERTIFICATE-----") != std::string::npos;
+}
+
+std::string maskSecret(const std::string& value) {
+  if (value.empty()) {
+    return "(не задано)";
+  }
+  if (value.size() <= 4) {
+    return "****";
+  }
+  return value.substr(0, 4) + "****";
+}
+
+}  // namespace habicore
+
+Файл iot-client/src/server_client.cpp
+
+#include "server_client.h"
+
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+using namespace habicore;
+
+namespace {
+
+const int kConnectTimeoutMs = 10000;   // із запасом: TLS у симуляторі працює повільніше
+const int kResponseTimeoutMs = 15000;
+const int kHttpCreated = 201;
+const size_t kMaxErrorText = 120;
+
+// Розбір відповіді сервера:
+// { limits: {...}, activeBookingId, usage: { water: { used }, light: { used } },
+//   state, allowedLightModes: [...], violations: [{ resource, ... }] }
+bool parseReport(const String& body, ServerReport& report, std::string& violations) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) {
+    return false;
+  }
+
+  JsonObjectConst limits = doc["limits"];
+  if (limits.isNull()) {
+    return false;
+  }
+
+  report = emptyReport();
+  report.limits.waterLimit = limits["waterLimit"] | 0.0f;
+  report.limits.lightLimit = limits["lightLimit"] | 0.0f;
+  report.limits.tempMin = limits["tempMin"] | 0.0f;
+  report.limits.tempMax = limits["tempMax"] | 0.0f;
+
+  // null (немає активного бронювання) перетворюється на 0
+  report.activeBookingId = doc["activeBookingId"] | 0L;
+  report.waterUsed = doc["usage"]["water"]["used"] | 0.0f;
+  report.lightUsed = doc["usage"]["light"]["used"] | 0.0f;
+
+  RoomState state;
+  if (parseRoomState(doc["state"] | "normal", state)) {
+    report.state = state;
+  }
+
+  report.allowedModes = 0;
+  for (JsonVariantConst item : doc["allowedLightModes"].as<JsonArrayConst>()) {
+    LightMode mode;
+    if (parseLightMode(item | "", mode)) {
+      report.allowedModes |= maskOf(mode);
+    }
+  }
+  if (report.allowedModes == 0) {
+    report.allowedModes = kOnlyOff;
+  }
+
+  violations = "";
+  for (JsonVariantConst item : doc["violations"].as<JsonArrayConst>()) {
+    if (!violations.empty()) {
+      violations += ", ";
+    }
+    violations += item["resource"] | "?";
+  }
+  return true;
+}
+
+std::string buildBody(const Readings& r, LightMode lightMode) {
+  char body[160];
+  snprintf(body, sizeof(body),
+           "{\"waterLevel\":%.2f,\"illuminance\":%.1f,\"temperature\":%.2f,\"lightMode\":\"%s\"}",
+           r.waterLevel, r.illuminance, r.temperature, lightModeName(lightMode));
+  return body;
+}
+
+}  // namespace
+
+SendOutcome sendMeasurement(const DeviceSettings& settings, const Readings& readings, LightMode lightMode) {
+  SendOutcome outcome;
+  outcome.ok = false;
+  outcome.httpCode = 0;
+  outcome.report = emptyReport();
+
+  if (WiFi.status() != WL_CONNECTED) {
+    outcome.error = "немає з'єднання Wi-Fi";
+    return outcome;
+  }
+
+  // Сервер перевіряється за його сертифікатом, збереженим у пам'яті пристрою
+  WiFiClientSecure client;
+  client.setCACert(settings.caCert.c_str());
+
+  HTTPClient http;
+  if (!http.begin(client, measurementsUrl(settings).c_str())) {
+    outcome.error = "некоректна адреса сервера";
+    return outcome;
+  }
+  http.setConnectTimeout(kConnectTimeoutMs);
+  http.setTimeout(kResponseTimeoutMs);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Key", settings.deviceKey.c_str());
+
+  outcome.httpCode = http.POST(String(buildBody(readings, lightMode).c_str()));
+
+  if (outcome.httpCode <= 0) {
+    outcome.error = http.errorToString(outcome.httpCode).c_str();
+    // Причина помилки TLS (наприклад, сертифікат не відповідає серверу)
+    char tlsError[100];
+    if (client.lastError(tlsError, sizeof(tlsError)) != 0) {
+      outcome.error += std::string("; TLS: ") + tlsError;
+    }
+    http.end();
+    return outcome;
+  }
+
+  String response = http.getString();
+  http.end();
+
+  if (outcome.httpCode != kHttpCreated) {
+    outcome.error = "HTTP " + std::to_string(outcome.httpCode) + ": "
+        + std::string(response.c_str()).substr(0, kMaxErrorText);
+    return outcome;
+  }
+  if (!parseReport(response, outcome.report, outcome.violations)) {
+    outcome.error = "некоректна відповідь сервера";
+    return outcome;
+  }
+
+  outcome.ok = true;
+  return outcome;
+}
+
+Файл iot-client/src/local_api.cpp
+
+#include "local_api.h"
+
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <WebServer.h>
+#include "light_request.h"
+#include "light_token.h"
+
+using namespace habicore;
+
+namespace {
+
+WebServer server(kLocalApiPort);
+DeviceContext* device = nullptr;
+bool isStarted = false;
+
+void addStatus(JsonDocument& doc) {
+  const ResourceController& c = device->controller;
+  doc["state"] = roomStateName(c.state());
+  doc["mode"] = lightModeName(c.mode());
+
+  JsonArray allowed = doc["allowedModes"].to<JsonArray>();
+  for (int i = 0; i < kLightModeCount; i++) {
+    LightMode mode = static_cast<LightMode>(i);
+    if (c.allowedModes() & maskOf(mode)) {
+      allowed.add(lightModeName(mode));
+    }
+  }
+
+  if (c.hasBooking()) {
+    doc["bookingId"] = c.activeBookingId();
+  } else {
+    doc["bookingId"] = nullptr;
+  }
+}
+
+void sendJson(int status, const JsonDocument& doc) {
+  String body;
+  serializeJson(doc, body);
+  server.send(status, "application/json", body);
+}
+
+void handleStatus() {
+  JsonDocument doc;
+  addStatus(doc);
+  sendJson(200, doc);
+}
+
+void handleLight() {
+  std::string token;
+  std::string modeText;
+  JsonDocument request;
+  if (!deserializeJson(request, server.arg("plain"))) {
+    token = request["token"] | "";
+    modeText = request["mode"] | "";
+  }
+
+  // Очікуваний токен пристрій обчислює сам - так само, як сервер під час поселення
+  const ResourceController& c = device->controller;
+  std::string expected;
+  if (c.hasBooking()) {
+    expected = lightSessionToken(device->settings.deviceKey, c.activeBookingId());
+  }
+
+  LightMode mode = LightMode::Off;
+  LightResult result = checkLightRequest(token, modeText, c.activeBookingId(), expected,
+                                         c.allowedModes(), mode);
+
+  // Правильний токен означає, що телефон мешканця активного бронювання на зв'язку
+  if (result == LightResult::Ok || result == LightResult::NotAllowed) {
+    device->phoneBookingId = c.activeBookingId();
+  }
+  if (result == LightResult::Ok) {
+    device->controller.setMode(mode, millis());
+    // Сервер одразу отримує новий режим і точніше рахує витрату світла
+    device->sendNow = true;
+  }
+
+  device->lastLightResult = lightResultName(result);
+  Serial.printf("[телефон] POST /light, режим \"%s\": %s\r\n", modeText.c_str(), lightResultName(result));
+
+  JsonDocument response;
+  response["result"] = lightResultName(result);
+  addStatus(response);
+  sendJson(lightResultHttpStatus(result), response);
+}
+
+void handleNotFound() {
+  server.send(404, "application/json", "{\"error\":\"not found\"}");
+}
+
+}  // namespace
+
+void localApiBegin(DeviceContext& context) {
+  device = &context;
+  server.on("/status", HTTP_GET, handleStatus);
+  server.on("/light", HTTP_POST, handleLight);
+  server.onNotFound(handleNotFound);
+  server.begin();
+  isStarted = true;
+}
+
+bool localApiStarted() {
+  return isStarted;
+}
+
+void localApiHandle() {
+  if (isStarted) {
+    server.handleClient();
+  }
+}
+ДОДАТОК Д
+UML-діаграма розгортання
+
+
+Рисунок Д.1 - UML-діаграма розгортання програмної системи HabiCore
+ДОДАТОК Е
+Схема взаємодії компонентів
+
+
+Рисунок Е.1 - Схема взаємодії компонентів програмної системи HabiCore (UML-діаграма компонентів)
