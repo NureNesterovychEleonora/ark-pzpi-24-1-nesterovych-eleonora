@@ -1,0 +1,18 @@
+services:
+  habicore:
+    build: .
+    image: habicore:1.0
+    container_name: habicore
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: ./server/.env
+        required: false
+    volumes:
+      - habicore-data:/app/data
+      - ./server/data/certs:/app/data/certs:ro
+      - ./server/settings.json:/app/settings.json
+    restart: unless-stopped
+
+volumes:
+  habicore-data:
