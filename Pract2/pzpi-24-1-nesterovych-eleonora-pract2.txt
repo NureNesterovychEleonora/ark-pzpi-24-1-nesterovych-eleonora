@@ -1,1 +1,363 @@
-
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+КАФЕДРА ПРОГРАМНОЇ ІНЖЕНЕРІЇ
+ЗВІТ З ПРАКТИЧНОЇ РОБОТИ №2
+Дисципліна: Аналіз та рефакторинг коду
+Звіт склала:
+ст . гр. ПЗПІ-24-1
+Нестерович Елеонора Романівна
+Перевірив:
+доцент кафедри ПІ
+Лещинський В.О.
+Харків - 2026
+1. Мета заняття:
+Ознайомитися з рекомендаціями щодо написання чистого та
+підтримуваного коду з книги Р. Мартіна «Чистий код» [1], а також навчитися
+виконувати рефакторинг власного коду для покращення його якості без зміни
+зовнішньої поведінки програми.
+2. Завдання:
+Обрати три рекомендації з книги «Чистий код» [1], продемонструвати їх на
+прикладах власного коду з курсової роботи, обґрунтувати кожну рекомендацію і
+надати детальні пояснення. Для кожного прикладу мають бути наведені
+фрагменти коду до рефакторингу та після нього.
+3. Опис виконаної роботи:
+Рефакторинг - це зміна внутрішньої структури програмного забезпечення,
+яка робить його зрозумілішим і дешевшим у підтримці, але не змінює його
+спостережуваної поведінки [2]. Його виконують невеликими кроками, після
+кожного з яких перевіряють, що програма працює так само, як і раніше [1, 2].
+Книга Р. Мартіна «Чистий код» [1] описує, як відрізнити поганий код від
+доброго. У ній зібрано пронумеровані евристики - короткі правила щодо імен,
+функцій, коментарів, обробки помилок та загального дизайну (G - загальні, C -коментарі, N - імена, F - функції). Для виправлення коду використано відповідні
+прийоми з каталогу М. Фаулера [2, 3].
+Для виконання роботи використано код власної курсової роботи -графічного редактора Paint (мова C#, Windows Forms, малювання через
+System.Drawing, збереження фігур у форматі JSON за допомогою
+Newtonsoft.Json). Фігури утворюють ієрархію класів: абстрактний клас Shape,
+його нащадок Shape2D, який зберігає масив точок Point2D і реалізує малювання,
+переміщення, масштабування та перевірку наведення миші, а також конкретні
+фігури - RegularPolygon (правильний многокутник) та Line (відрізок). У файлах
+Shape.cs, Shape2D.cs, RegularPolygon.cs та Line.cs знайдено три групи проблем,  
+які суперечать рекомендаціям Мартіна: метод Draw та метод PointOverLine класу
+Shape2D, а також конструктор і метод Zoom класу RegularPolygon.
+3.1 Рекомендація: Надавайте перевагу поліморфізму перед if/else та
+switch/case (Заміна умовного оператора поліморфізмом).
+Опис: Якщо поведінка залежить від типу об’єкта, замість перевірки типу
+використовуємо перевизначений метод у кожному підкласі (G23). Базові класи не
+повинні знати про своїх нащадків (G7) [1]. Відповідний прийом рефакторингу -Replace Conditional with Polymorphism [2, 3]: тип-залежний код виокремлюємо в
+окремий метод, оголошуємо його в базовому класі, переносимо кожну гілку в
+підклас, видаляємо умову та перевіряємо результат.
+Проблема в коді: У методі Draw класу Shape2D для виділеної фігури
+малюються маркери. Маркери вершин спільні, але далі базовий клас сам
+перевіряє, яким є його нащадок (this is RegularPolygon, this is Line), виконує
+приведення типу та малює маркери, потрібні лише цьому нащадку. Виклик
+DrawEllipse при цьому повторюється тричі.
+Код до рефакторингу:
+if (selected)
+{
+for (int i = 0; i < Points.Length; i++)
+{
+int markerX = (int)Points[i].X;
+int markerY = (int)Points[i].Y;
+e.Graphics.DrawEllipse(penSelected,
+markerX - markerSize, markerY - markerSize,
+2 * markerSize, 2 * markerSize);
+}
+if (this is RegularPolygon)
+{
+float centerX =
+(float)(this as RegularPolygon).X - markerSize;
+float centerY =
+(float)(this as RegularPolygon).Y - markerSize;
+e.Graphics.DrawEllipse(penSelected, centerX, centerY,
+2 * markerSize, 2 * markerSize);
+}
+if (this is Line)
+{
+penSelected.DashStyle =
+System.Drawing.Drawing2D.DashStyle.Dot;
+e.Graphics.DrawEllipse(penSelected,
+(int)Points[1].X - clickTolerance,
+(int)Points[1].Y - clickTolerance,
+clickTolerance * 2, clickTolerance * 2);
+}
+}
+Код після рефакторингу:
+if (selected)
+{
+DrawVertexMarkers(e, penSelected);
+DrawExtraMarkers(e, penSelected);
+}
+private void DrawVertexMarkers(PaintEventArgs e, Pen pen)
+{
+foreach (Point2D p in Points)
+{
+e.Graphics.DrawEllipse(pen,
+(int)p.X - markerSize, (int)p.Y - markerSize,
+2 * markerSize, 2 * markerSize);
+}
+}
+protected virtual void DrawExtraMarkers(PaintEventArgs e, Pen pen)
+{
+}
+// RegularPolygon.cs
+protected override void DrawExtraMarkers(PaintEventArgs e, Pen pen)
+{
+e.Graphics.DrawEllipse(pen,
+(float)X - markerSize, (float)Y - markerSize,
+2 * markerSize, 2 * markerSize);
+}
+// Line.cs
+protected override void DrawExtraMarkers(PaintEventArgs e, Pen pen)
+{
+pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dot;
+e.Graphics.DrawEllipse(pen,
+(int)Points[1].X - clickTolerance,
+(int)Points[1].Y - clickTolerance,
+clickTolerance * 2, clickTolerance * 2);
+}
+Пояснення кожної рекомендації:
+Чому це важливо: Кожна фігура сама відповідає за власні маркери, а
+Shape2D більше не залежить від нащадків. Порядок малювання не змінився, тому
+результат на екрані той самий. Метод DrawExtraMarkers залишено віртуальним із 
+порожнім тілом, а не абстрактним: додаткові маркери потрібні не кожній фігурі,
+а абстрактний метод змусив би писати порожні перевизначення.
+Наслідки недотримання: Для кожної нової фігури (наприклад, зірки чи
+еліпса) довелося б змінювати Shape2D і додавати ще одну гілку if. Якщо гілку
+забути, фігура буде намальована без маркерів.
+Вплив на підтримку: Нова фігура - це новий клас із власним
+перевизначенням, а Shape2D залишається без змін.
+3.2 Рекомендація: Інкапсулюйте умови та розбивайте складні функції на
+малі (Декомпозиція умовного оператора).
+Опис: Складні умовні вирази виносимо у функції, назви яких пояснюють
+намір (G28). Функція має виконувати одну дію, а складні обчислення розбиваємо
+на проміжні змінні з промовистими іменами (G19). Коментар не потрібен там, де
+його роль може виконати назва функції чи змінної [1]. Відповідний прийом
+рефакторингу - Decompose Conditional [2, 3]: за допомогою Extract Method умову,
+частину then та частину else перетворюємо на виклики методів, тож головний
+метод читається як опис алгоритму.
+Проблема в коді: Метод PointOverLine класу Shape2D перевіряє, чи
+потрапив клік на відрізок. Він містить одну умову з дванадцятьма порівняннями,
+вкладений if/else та змінну k, яка спочатку означає кутовий коефіцієнт, а потім -відстань. Кожен крок довелося пояснювати коментарем.
+Код до рефакторингу:
+protected bool PointOverLine(double x, double y,
+double px, double py, double qx, double qy,
+int tolerancePixels)
+{
+double k;
+// Check if the point falls within the rectangle
+// (px, py)-(qx, qy) +/- neighborhood
+if ((((px <= qx) && ((px - tolerancePixels) <= x)
+&& (x <= (qx + tolerancePixels)))
+|| ((qx < px) && ((qx - tolerancePixels) <= x)
+&& (x <= (px + tolerancePixels))))
+&& (((py <= qy) && ((py - tolerancePixels) <= y)
+&& (y <= (qy + tolerancePixels)))
+|| ((qy < py) && ((qy - tolerancePixels) <= y)
+&& (y <= (py + tolerancePixels)))))
+{
+// if the line is inclined or horizontal, then...
+if (Math.Abs(qx - px) > EPSILON)
+{
+// angular coefficient of the line y = kx + b
+k = (qy - py) * 1.0 / ((qx - px) * 1.0);
+// distance from the point to the line
+// (saved to the same variable k)
+k = Math.Abs(k * x - y + py - k * px)
+/ Math.Pow(1.0 + k * k, 0.5);
+return (tolerancePixels >= k);
+}
+// otherwise - the line is vertical
+else
+{
+return (tolerancePixels >= Math.Abs(x - px));
+}
+}
+else
+return false;
+}
+Код після рефакторингу:
+protected bool PointOverLine(double x, double y,
+double px, double py, double qx, double qy,
+int tolerancePixels)
+{
+return IsInsideBoundingBox(x, y, px, py, qx, qy, tolerancePixels)
+&& DistanceToLine(x, y, px, py, qx, qy) <= tolerancePixels;
+}
+// Is the point inside the rectangle (px, py)-(qx, qy) +/- tolerance
+private bool IsInsideBoundingBox(double x, double y,
+double px, double py, double qx, double qy, int tolerance)
+{
+bool inRangeX = Math.Min(px, qx) - tolerance <= x &&
+x <= Math.Max(px, qx) + tolerance;
+bool inRangeY = Math.Min(py, qy) - tolerance <= y &&
+y <= Math.Max(py, qy) + tolerance;
+return inRangeX && inRangeY;
+}
+// Distance from the point to the line through (px, py)-(qx, qy)
+private double DistanceToLine(double x, double y,
+double px, double py, double qx, double qy)
+{
+bool isVertical = Math.Abs(qx - px) <= EPSILON;
+if (isVertical)
+return Math.Abs(x - px);
+double slope = (qy - py) / (qx - px);
+double numerator = Math.Abs(slope * x - y + py - slope * px);
+return numerator / Math.Sqrt(1.0 + slope * slope);
+}
+Пояснення кожної рекомендації:
+Чому це важливо: Умову з дванадцяти порівнянь замінено двома виразами
+з Math.Min та Math.Max. Кожна частина алгоритму отримала назву
+(IsInsideBoundingBox, DistanceToLine), а змінну k розділено на slope та numerator.
+Розділення змінної - це окремий прийом Фаулера, Split Temporary Variable [2], але
+без нього виділений метод повторив би двозначну змінну.
+Наслідки недотримання: У довгій умові легко помилитися в знаку
+порівняння чи дужці, а знайти помилку під час налагодження складно. Змінна k
+з двома значеннями вводить в оману.
+Вплив на підтримку: PointOverLine читається як одне речення: точка в
+рамці навколо відрізка, і відстань до прямої не перевищує допуск. Перевірку
+рамки та обчислення відстані можна змінювати й тестувати окремо.
+3.3 Рекомендація: Використовуйте виключення замість кодів помилок
+(Заміна коду помилки виключенням).
+Опис: Про помилку повідомляємо виключенням, а не кодом повернення чи
+повідомленням у консоль: код помилки змушує викликача одразу перевіряти
+результат і засмічує основну логіку. Виключення має містити контекст - що саме
+й чому пішло не так. Також не слід повертати null та залишати закоментований
+код (C5) [1]. Відповідний прийом рефакторингу - Replace Error Code with
+Exception [2, 3]: визначаємо місця виклику методу, замінюємо сигналізацію про
+помилку на throw, додаємо обробку виключення у викликаючому коді та
+перевіряємо некоректні вхідні дані.
+Проблема в коді: У конструкторі RegularPolygon та в методі Zoom за
+некоректних даних (менше трьох сторін, нульовий радіус, коефіцієнт
+масштабування не більший за нуль) повідомлення лише виводиться через
+Console.WriteLine, після чого виконується return. У віконному застосунку консоль 
+не видно, а об’єкт залишається в некоректному стані. Рядок throw
+закоментований.
+Код до рефакторингу:
+// RegularPolygon constructor
+public RegularPolygon(int sideCount, double radius,
+double startAngle, double centerX, double centerY)
+: base(RecountPoints(sideCount, radius, startAngle,
+centerX, centerY))
+{
+if (sideCount < 3)
+{
+string errorMessage = $"ERROR: Side count < 3: {sideCount}";
+Console.WriteLine(errorMessage);
+// throw new ArgumentOutOfRangeException(errorMessage);
+return;
+}
+if (radius <= EPSILON)
+{
+string errorMessage = $"ERROR: Radius <= 0: {radius}";
+Console.WriteLine(errorMessage);
+// throw new ArgumentOutOfRangeException(errorMessage);
+return;
+}
+n = sideCount;
+r = radius;
+alpha = startAngle;
+x = centerX;
+y = centerY;
+RecountPoints();
+}
+// RegularPolygon.Zoom
+if (zoomX <= 0)
+{
+string errorMessage =
+$"ERROR: Zoom factor must be > 0: {zoomX}";
+Console.WriteLine(errorMessage);
+// throw new ArgumentOutOfRangeException(errorMessage);
+return;
+}
+Код після рефакторингу:
+// RegularPolygon constructor
+public RegularPolygon(int sideCount, double radius,
+double startAngle, double centerX, double centerY)
+: base(RecountPoints(sideCount, radius, startAngle,
+centerX, centerY))
+{
+if (sideCount < 3)
+throw new ArgumentOutOfRangeException(nameof(sideCount),
+sideCount, "Side count must be at least 3.");
+if (radius <= EPSILON)
+throw new ArgumentOutOfRangeException(nameof(radius),
+radius, "Radius must be positive.");
+n = sideCount;
+r = radius;
+alpha = startAngle;
+x = centerX;
+y = centerY;
+RecountPoints();
+}
+// RegularPolygon.Zoom
+if (zoomX <= 0)
+throw new ArgumentOutOfRangeException(nameof(zoomX),
+zoomX, "Zoom factor must be positive.");
+// Main form - creating a polygon from user input
+private void AddPolygon(int sides, double radius,
+double centerX, double centerY)
+{
+try
+{
+shapes.Add(new RegularPolygon(
+sides, radius, 0, centerX, centerY));
+}
+catch (ArgumentOutOfRangeException ex)
+{
+MessageBox.Show(ex.Message, "Invalid shape parameters");
+}
+}
+Пояснення кожної рекомендації:
+Чому це важливо: Некоректні дані відхиляються одразу. Виключення
+ArgumentOutOfRangeException містить назву параметра, його значення та
+повідомлення [4], тобто необхідний контекст, а створити некоректний
+многокутник неможливо. Закоментований рядок і дубльовані повідомлення
+прибрано. Обробку помилки винесено в окремий метод AddPolygon, який
+виконує лише одну дію.
+Наслідки недотримання: Користувач не бачить причини, чому фігура не
+з’явилась, а виклик, який отримав «напівстворений» об’єкт, може завершитися
+помилкою в іншому місці програми.
+Вплив на підтримку: Помилки обробляються там, де відомо, що з ними
+робити (форма показує повідомлення), а клас фігури не залежить від способу їх
+виведення.
+4. Висновки
+У ході роботи було обрано три рекомендації з книги Р. Мартіна «Чистий
+код»: поліморфізм замість if/else, інкапсуляція умов та малі функції, виключення
+замість кодів помилок. Для кожної з них виконано рефакторинг власного коду
+курсової роботи за відповідним прийомом Фаулера: Replace Conditional with
+Polymorphism, Decompose Conditional та Replace Error Code with Exception. Для
+кожної рекомендації наведено код до та після рефакторингу, а також пояснення її
+важливості, наслідків недотримання та впливу на підтримку. Прийом Фаулера не
+завжди застосовується дослівно: у першому прикладі метод залишено
+віртуальним, а не абстрактним, а в другому розділення змінної k виявилося
+окремим прийомом (Split Temporary Variable). Для коректних даних зовнішня
+поведінка програми не змінилась; для некоректних даних сигнал про помилку
+навмисно змінено з виводу в консоль на виключення.
+5. Використані джерела
+1. Мартін Р. Чистий код: створення і рефакторинг за допомогою AGILE.
+Фабула, 2019. 416 с.
+2. Martin Fowler. Refactoring. Improving the Design of Existing Code– Addison-Wesley Professional, 1999. - 464 p.
+3. Refactoring.com. Catalog of Refactorings. URL:
+https://refactoring.com/catalog/(дата звернення 15.10.2026).
+4. Microsoft Learn. ArgumentOutOfRangeException Class. URL:
+https://learn.microsoft.com/en-us/dotnet/api/system.argumentoutofrangeexcepti
+on(дата звернення 15.10.2026).
+ДОДАТОК А
+Слайди презентації
+Рисунок А.1 - Титульний слайд
+Рисунок А.2 - Слайд із назвою розділу «Вступ»
+Рисунок А.3 - Слайд «Що таке рефакторинг?»
+Рисунок А.4 - Слайд «Два джерела: Фаулер і Мартін»
+Рисунок А.5 - Слайд «Мій проєкт: графічний редактор Paint»
+Рисунок А.6 - Слайд «Три методи - три «запахи» коду»
+Рисунок А.7 - Слайд із назвою розділу «Методи рефакторингу»
+Рисунок А.8 - Слайд із методом №1: Replace Conditional with Polymorphism
+Рисунок А.9 - Слайд із методом №1: код до рефакторингу
+Рисунок А.10 - Слайд із методом №1: код після рефакторингу
+Рисунок А.11 - Слайд із методом №2: Decompose Conditional
+Рисунок А.12 - Слайд із методом №2: код до рефакторингу
+Рисунок А.13 - Слайд із методом №2: код після рефакторингу
+Рисунок А.14 - Слайд із методом №3: Replace Error Code with Exception
+Рисунок А.15 - Слайд із методом №3: код до рефакторингу
+Рисунок А.16 - Слайд із методом №3: код після рефакторингу
+Рисунок А.17 - Слайд із підсумковими висновками
+Рисунок А.18 - Фінальний слайд
